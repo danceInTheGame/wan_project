@@ -1,0 +1,65 @@
+name: Build & Release Wan APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.38.7'
+          channel: stable
+          cache: true
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14'
+
+      - name: Restore Android signing keystore if configured
+        if: ${{ secrets.WAN_KEYSTORE_BASE64 != '' }}
+        env:
+          KEYSTORE_B64: ${{ secrets.WAN_KEYSTORE_BASE64 }}
+        run: |
+          mkdir -p "$HOME/.android"
+          echo "$KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
+
+      - name: Generate Gradle wrapper and configure Chaquopy Python
+        run: |
+          (cd android && gradle wrapper --gradle-version 8.14)
+          sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
+          flutter pub get
+
+      - name: Extract tag version and build release APK
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          VERSION_NAME="${TAG%%+*}"
+          BUILD_NUM="${GITHUB_RUN_NUMBER}"
+          if [[ "$TAG" == *"+"* ]]; then
+            BUILD_NUM="${TAG##*+}"
+          fi
+          flutter build apk --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUM"
+          mv build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: wan-${{ github.ref_name }}-arm64.apk
+          generate_release_notes: true

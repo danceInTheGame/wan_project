@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="wan_updates" path="updates/" />
+    <cache-path name="wan_cache_updates" path="updates/" />
+    <external-files-path name="wan_ext_updates" path="updates/" />
+</paths>
