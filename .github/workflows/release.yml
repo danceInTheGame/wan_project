@@ -55,7 +55,7 @@ jobs:
           if [[ "$TAG" == *"+"* ]]; then
             BUILD_NUM="${TAG##*+}"
           fi
-          flutter build apk --release --build-name="$VERSION_NAME" --build-number="$BUILD_NUM"
+          flutter build apk --release --target-platform android-arm64 --build-name="$VERSION_NAME" --build-number="$BUILD_NUM"
           mv build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
 
       - name: Publish GitHub Release
