@@ -35,6 +35,8 @@ jobs:
           sudo apt-get install -y -qq python3-venv
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
           flutter pub get
+          python3 --version
+          echo "::notice::python3=$(python3 --version 2>&1)"
           flutter doctor -v
 
       - name: Build Android release APK
@@ -61,6 +63,22 @@ jobs:
           tail -n 250 flutter-build.log || true
           echo '===== installed Android SDK ====='
           ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_HOME/ndk" || true
+          python3 - <<'PYEOF'
+          import pathlib
+          log = pathlib.Path('flutter-build.log').read_text(errors='replace') if pathlib.Path('flutter-build.log').exists() else ''
+          lines = log.splitlines()
+          def emit(text):
+              text = text.replace('%', '%25').replace('\r', '').replace('\n', '%0A')
+              print(f'::error::WanBuild:: {text[:3500]}')
+          idx = -1
+          for i, l in enumerate(lines):
+              if 'FAILURE:' in l or 'What went wrong' in l:
+                  idx = i
+          if idx >= 0:
+              emit('\n'.join(lines[idx:idx+25]))
+          else:
+              emit('\n'.join(lines[-30:]))
+          PYEOF
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
