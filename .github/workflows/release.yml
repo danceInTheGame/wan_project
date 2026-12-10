@@ -38,6 +38,9 @@ jobs:
       - name: Configure Python
         run: |
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
+          # The repo gradle.properties targets a low-RAM PC; CI runners have more cores/RAM.
+          sed -i 's/-Xmx1024m/-Xmx3072m/; s/-Xmx768m/-Xmx2048m/; s/org.gradle.daemon=false/org.gradle.daemon=true/; s/org.gradle.workers.max=1/org.gradle.workers.max=4/' android/gradle.properties
+          cat android/gradle.properties
           flutter pub get
           python3 --version
           echo "::notice::python3=$(python3 --version 2>&1)"
