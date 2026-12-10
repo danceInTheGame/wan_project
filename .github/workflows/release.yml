@@ -17,7 +17,11 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358'
 
       - uses: subosito/flutter-action@v2
         with:
@@ -27,8 +31,11 @@ jobs:
 
       - name: Configure Python
         run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq python3-venv
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
           flutter pub get
+          flutter doctor -v
 
       - name: Build Android release APK
         run: |
@@ -41,11 +48,19 @@ jobs:
           flutter build apk --release \
             --target-platform android-arm64 \
             --build-name="$VERSION_NAME" \
-            --build-number="$BUILD_NUM"
+            --build-number="$BUILD_NUM" 2>&1 | tee flutter-build.log
           cp build/app/outputs/flutter-apk/app-release.apk wan-release-latest-arm64.apk
           cp build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
           sha256sum wan-release-latest-arm64.apk > wan-release-latest-arm64.apk.sha256
           cat wan-release-latest-arm64.apk.sha256
+
+      - name: Show build errors on failure
+        if: failure()
+        run: |
+          echo '===== flutter-build.log (tail) ====='
+          tail -n 250 flutter-build.log || true
+          echo '===== installed Android SDK ====='
+          ls "$ANDROID_HOME/platforms" "$ANDROID_HOME/build-tools" "$ANDROID_HOME/ndk" || true
 
       - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
