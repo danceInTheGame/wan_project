@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui';
 
 import 'package:flutter/material.dart';
 
@@ -17,6 +18,30 @@ import 'ui/features/tv/views/tv_home_view.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Empêche l'exposition de messages ou écrans techniques bruts aux utilisateurs.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    return true;
+  };
+  ErrorWidget.builder = (_) {
+    return const Material(
+      color: AppTheme.background,
+      child: Center(
+        child: Padding(
+          padding: EdgeInsets.all(24),
+          child: Text(
+            'Un problème d’affichage est survenu. Veuillez relancer cette chaîne.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: AppTheme.textSecondary, fontSize: 14),
+          ),
+        ),
+      ),
+    );
+  };
+
   runApp(const WitvApp());
 }
 

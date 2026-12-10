@@ -7,6 +7,7 @@ import 'package:wakelock_plus/wakelock_plus.dart';
 import 'package:witv_tv/data/models/stream_info.dart';
 import 'package:witv_tv/data/models/tv_channel.dart';
 import 'package:witv_tv/data/repositories/tv_repository.dart';
+import 'package:witv_tv/ui/core/error_formatter.dart';
 
 typedef VideoControllerFactory = VideoPlayerController Function(Uri url);
 typedef WakelockHandler = Future<void> Function(bool enabled);
@@ -17,10 +18,12 @@ class TvViewModel extends ChangeNotifier {
     required TvRepository repository,
     VideoControllerFactory? controllerFactory,
     WakelockHandler? wakelockHandler,
+    bool? initialTvMode,
   })  : _repository = repository,
         _controllerFactory =
             controllerFactory ?? VideoPlayerController.networkUrl,
-        _wakelockHandler = wakelockHandler ?? _defaultWakelock;
+        _wakelockHandler = wakelockHandler ?? _defaultWakelock,
+        _tvModeOverride = initialTvMode;
 
   final TvRepository _repository;
   final VideoControllerFactory _controllerFactory;
@@ -55,6 +58,9 @@ class TvViewModel extends ChangeNotifier {
   bool _disposed = false;
   int _selectionToken = 0;
   String _qualityMode = 'auto';
+  bool _isTvMode = false;
+  bool? _tvModeOverride;
+  String _tvOs = 'android_mobile';
 
   String? _bootError;
   String? _playerError;
@@ -63,6 +69,9 @@ class TvViewModel extends ChangeNotifier {
   bool get isResolvingStream => _isResolvingStream;
   bool get isMuted => _isMuted;
   bool get isFullscreen => _isFullscreen;
+  bool get isTvMode => _tvModeOverride ?? _isTvMode;
+  String get tvOs => _tvOs;
+  List<TvChannel> get allChannels => List<TvChannel>.unmodifiable(_allChannels);
   String get qualityMode => _qualityMode;
   String get qualityLabel {
     switch (_qualityMode) {
@@ -112,6 +121,9 @@ class TvViewModel extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final sysInfo = await _repository.getAppInfo();
+      _isTvMode = sysInfo.isTv;
+      _tvOs = sysInfo.tvOs;
       _favorites = await _repository.loadFavorites();
       _qualityMode = await _repository.loadQualityMode();
       final lastId = await _repository.loadLastChannelId();
@@ -128,7 +140,7 @@ class TvViewModel extends ChangeNotifier {
         unawaited(selectChannel(initial));
       }
     } catch (e) {
-      _bootError = e.toString();
+      _bootError = ErrorFormatter.formatBootError(e);
       _isBootstrapping = false;
       notifyListeners();
     }
@@ -139,9 +151,14 @@ class TvViewModel extends ChangeNotifier {
       _allChannels = await _repository.getChannels(forceRefresh: true);
       notifyListeners();
     } catch (e) {
-      _bootError = e.toString();
+      _bootError = ErrorFormatter.formatBootError(e);
       notifyListeners();
     }
+  }
+
+  void setTvMode(bool enabled) {
+    _tvModeOverride = enabled;
+    notifyListeners();
   }
 
   void setCategory(String category) {
@@ -277,6 +294,21 @@ class TvViewModel extends ChangeNotifier {
     await selectChannel(list[wrappedIdx]);
   }
 
+  Future<bool> zapToChannelNumber(int number) async {
+    if (number < 1 || _allChannels.isEmpty) return false;
+    TvChannel? match;
+    for (final ch in _allChannels) {
+      if (ch.channelNumber == number) {
+        match = ch;
+        break;
+      }
+    }
+    match ??= number <= _allChannels.length ? _allChannels[number - 1] : null;
+    if (match == null) return false;
+    await selectChannel(match);
+    return true;
+  }
+
   Future<void> togglePlayPause() async {
     final ctrl = _controller;
     if (ctrl == null || !ctrl.value.isInitialized) return;
@@ -325,8 +357,10 @@ class TvViewModel extends ChangeNotifier {
             ),
           );
         } else {
-          _playerError =
-              val.errorDescription ?? 'Lecture interrompue sur ${channel.name}';
+          _playerError = ErrorFormatter.formatPlaybackError(
+            val.errorDescription,
+            channelName: channel.name,
+          );
           notifyListeners();
         }
       }
@@ -350,8 +384,10 @@ class TvViewModel extends ChangeNotifier {
   }
 
   String _formatError(Object e) {
-    final raw = e.toString();
-    return raw.startsWith('Exception: ') ? raw.substring(11) : raw;
+    return ErrorFormatter.formatPlaybackError(
+      e,
+      channelName: _currentChannel?.name,
+    );
   }
 
   Future<void> _setWakelockSafe(bool enabled) async {

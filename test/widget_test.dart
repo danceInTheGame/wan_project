@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
@@ -11,6 +12,7 @@ import 'package:witv_tv/data/models/tv_channel.dart';
 import 'package:witv_tv/data/repositories/tv_repository.dart';
 import 'package:witv_tv/data/services/preferences_service.dart';
 import 'package:witv_tv/data/services/python_bridge_service.dart';
+import 'package:witv_tv/data/services/system_bridge_service.dart';
 import 'package:witv_tv/data/services/witv_api_service.dart';
 import 'package:witv_tv/main.dart';
 import 'package:witv_tv/ui/features/tv/view_models/tv_view_model.dart';
@@ -104,7 +106,7 @@ class _FakeTvRepository extends TvRepository {
       hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/8.m3u8',
       category: 'Général',
       country: 'fr',
-      channelNumber: 8,
+      channelNumber: 1,
     ),
     TvChannel(
       id: '4',
@@ -114,7 +116,7 @@ class _FakeTvRepository extends TvRepository {
       hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/4.m3u8',
       category: 'Sport',
       country: 'fr',
-      channelNumber: 4,
+      channelNumber: 2,
     ),
     TvChannel(
       id: '79',
@@ -124,7 +126,7 @@ class _FakeTvRepository extends TvRepository {
       hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/79.m3u8',
       category: 'Jeunesse',
       country: 'fr',
-      channelNumber: 79,
+      channelNumber: 3,
     ),
   ];
 
@@ -192,6 +194,17 @@ class _FakeTvRepository extends TvRepository {
   Future<void> saveQualityMode(String mode) async {
     _savedQuality = mode;
   }
+
+  @override
+  Future<AppSystemInfo> getAppInfo() async => const AppSystemInfo(
+        packageName: 'com.witv.witv_tv',
+        versionName: '1.0.0',
+        versionCode: 1,
+        updatesDir: '',
+        canRequestPackageInstalls: true,
+        isTv: false,
+        tvOs: 'android_mobile',
+      );
 }
 
 void main() {
@@ -295,6 +308,23 @@ void main() {
 
     await vm.toggleFavorite(vm.currentChannel!);
     expect(vm.isFavorite(vm.currentChannel!), isTrue);
+
+    // Bascule en mode Smart TV : liste numérotée sans catégories + télécommande
+    await tester.tap(find.byKey(const Key('tv_mode_btn')));
+    await tester.pump();
+    expect(vm.isTvMode, isTrue);
+    expect(find.byKey(const Key('category_list')), findsNothing);
+
+    // Ouvre la liste numérotée des chaînes avec Flèche Gauche
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+    await tester.pump();
+    expect(find.byKey(const Key('smart_tv_channel_list')), findsOneWidget);
+
+    // Zapping direct par numéro de chaîne
+    unawaited(vm.zapToChannelNumber(2));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(vm.currentChannel?.id, '4');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await vm.disposeAsync();

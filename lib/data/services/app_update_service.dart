@@ -70,10 +70,15 @@ class AppUpdateService extends ChangeNotifier {
     http.Client? httpClient,
     SystemBridgeService? systemBridge,
     this.repoSlug = defaultRepoSlug,
+    this.fallbackRepoSlug = defaultPublicReleasesSlug,
+    this.manifestUrl = defaultManifestUrl,
   })  : _client = httpClient ?? http.Client(),
         _systemBridge = systemBridge ?? SystemBridgeService();
 
   static const String defaultRepoSlug = 'danceInTheGame/wan_project';
+  static const String defaultPublicReleasesSlug = 'danceInTheGame/wan-releases';
+  static const String defaultManifestUrl =
+      'https://wanproject-3bfa9.web.app/wan-update.json';
   static const String _etagKey = 'wan_update_release_etag';
   static const String _lastCheckKey = 'wan_update_last_check_ms';
   static const Duration _resumeCooldown = Duration(hours: 2);
@@ -82,6 +87,8 @@ class AppUpdateService extends ChangeNotifier {
   final http.Client _client;
   final SystemBridgeService _systemBridge;
   final String repoSlug;
+  final String fallbackRepoSlug;
+  final String manifestUrl;
 
   Timer? _periodicTimer;
   Timer? _startupTimer;
@@ -224,59 +231,114 @@ class AppUpdateService extends ChangeNotifier {
     required SemanticAppVersion localVersion,
     SharedPreferences? prefs,
   }) async {
-    final uri = Uri.parse(
-      'https://api.github.com/repos/$repoSlug/releases/latest',
-    );
-    final headers = <String, String>{
-      'Accept': 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-      'User-Agent': 'WanAndroidUpdater/1.0',
-    };
-    final savedEtag = prefs?.getString(_etagKey);
-    if (savedEtag != null && savedEtag.isNotEmpty) {
-      headers['If-None-Match'] = savedEtag;
+    for (final slug in <String>[repoSlug, fallbackRepoSlug]) {
+      if (slug.trim().isEmpty) continue;
+      final rel = await _fetchGitHubReleaseForSlug(
+        slug: slug,
+        localVersion: localVersion,
+        prefs: slug == repoSlug ? prefs : null,
+      );
+      if (rel != null) return rel;
     }
+    return _fetchManifestRelease(localVersion: localVersion);
+  }
 
-    final response = await _client
-        .get(uri, headers: headers)
-        .timeout(const Duration(seconds: 12));
-
-    if (response.statusCode == 304) {
+  Future<GitHubReleaseInfo?> _fetchManifestRelease({
+    required SemanticAppVersion localVersion,
+  }) async {
+    if (manifestUrl.trim().isEmpty) return null;
+    try {
+      final response = await _client
+          .get(
+            Uri.parse(manifestUrl),
+            headers: const <String, String>{
+              'Accept': 'application/json',
+              'User-Agent': 'WanAndroidUpdater/1.0',
+            },
+          )
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200) return null;
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return null;
+      final verRaw = (decoded['version'] ?? decoded['tag_name'] ?? '').toString().trim();
+      final apkUrl = (decoded['apk_url'] ?? decoded['url'] ?? '').toString().trim();
+      if (verRaw.isEmpty || apkUrl.isEmpty) return null;
+      final remoteVersion = SemanticAppVersion.tryParse(verRaw);
+      if (remoteVersion == null || !remoteVersion.isNewerThan(localVersion)) {
+        return null;
+      }
+      return GitHubReleaseInfo(
+        tagName: verRaw,
+        version: remoteVersion,
+        apkUrl: apkUrl,
+        apkName: (decoded['apk_name'] ?? 'wan.apk').toString(),
+        apkSize: (decoded['size'] as num?)?.toInt() ?? 0,
+        sha256Hex: parseSha256Digest(decoded['sha256']),
+      );
+    } catch (_) {
       return null;
     }
-    if (response.statusCode != 200) {
+  }
+
+  Future<GitHubReleaseInfo?> _fetchGitHubReleaseForSlug({
+    required String slug,
+    required SemanticAppVersion localVersion,
+    SharedPreferences? prefs,
+  }) async {
+    try {
+      final uri = Uri.parse(
+        'https://api.github.com/repos/$slug/releases/latest',
+      );
+      final headers = <String, String>{
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'WanAndroidUpdater/1.0',
+      };
+      final savedEtag = prefs?.getString(_etagKey);
+      if (savedEtag != null && savedEtag.isNotEmpty) {
+        headers['If-None-Match'] = savedEtag;
+      }
+
+      final response = await _client
+          .get(uri, headers: headers)
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode == 304 || response.statusCode != 200) {
+        return null;
+      }
+
+      final newEtag = response.headers['etag'];
+      if (newEtag != null && newEtag.isNotEmpty && prefs != null) {
+        await prefs.setString(_etagKey, newEtag);
+      }
+
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map<String, dynamic>) return null;
+      if (decoded['draft'] == true || decoded['prerelease'] == true) return null;
+
+      final tagName = (decoded['tag_name'] ?? '').toString().trim();
+      final remoteVersion = SemanticAppVersion.tryParse(tagName) ??
+          SemanticAppVersion.tryParse((decoded['name'] ?? '').toString());
+      if (remoteVersion == null || !remoteVersion.isNewerThan(localVersion)) {
+        return null;
+      }
+
+      final assets = decoded['assets'];
+      if (assets is! List<dynamic>) return null;
+      final apkAsset = selectApkAsset(assets);
+      if (apkAsset == null) return null;
+
+      return GitHubReleaseInfo(
+        tagName: tagName,
+        version: remoteVersion,
+        apkUrl: (apkAsset['browser_download_url'] ?? '').toString(),
+        apkName: (apkAsset['name'] ?? 'wan.apk').toString(),
+        apkSize: (apkAsset['size'] as num?)?.toInt() ?? 0,
+        sha256Hex: parseSha256Digest(apkAsset['digest']),
+      );
+    } catch (_) {
       return null;
     }
-
-    final newEtag = response.headers['etag'];
-    if (newEtag != null && newEtag.isNotEmpty && prefs != null) {
-      await prefs.setString(_etagKey, newEtag);
-    }
-
-    final decoded = jsonDecode(response.body);
-    if (decoded is! Map<String, dynamic>) return null;
-    if (decoded['draft'] == true || decoded['prerelease'] == true) return null;
-
-    final tagName = (decoded['tag_name'] ?? '').toString().trim();
-    final remoteVersion = SemanticAppVersion.tryParse(tagName) ??
-        SemanticAppVersion.tryParse((decoded['name'] ?? '').toString());
-    if (remoteVersion == null || !remoteVersion.isNewerThan(localVersion)) {
-      return null;
-    }
-
-    final assets = decoded['assets'];
-    if (assets is! List<dynamic>) return null;
-    final apkAsset = selectApkAsset(assets);
-    if (apkAsset == null) return null;
-
-    return GitHubReleaseInfo(
-      tagName: tagName,
-      version: remoteVersion,
-      apkUrl: (apkAsset['browser_download_url'] ?? '').toString(),
-      apkName: (apkAsset['name'] ?? 'wan.apk').toString(),
-      apkSize: (apkAsset['size'] as num?)?.toInt() ?? 0,
-      sha256Hex: parseSha256Digest(apkAsset['digest']),
-    );
   }
 
   Future<bool> _isReadyValidApk(

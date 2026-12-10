@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:witv_tv/data/models/wan_account.dart';
 import 'package:witv_tv/data/services/account_service.dart';
+import 'package:witv_tv/ui/core/error_formatter.dart';
 
 /// État de l'écran de connexion initiale (numéro de téléphone).
 class RegistrationViewModel extends ChangeNotifier {
@@ -28,10 +29,7 @@ class RegistrationViewModel extends ChangeNotifier {
       notifyListeners();
       return account;
     } catch (e) {
-      final msg = e.toString();
-      _errorMessage = msg.startsWith('Exception: ')
-          ? msg.substring(11)
-          : (msg.startsWith('FormatException: ') ? msg.substring(17) : msg);
+      _errorMessage = ErrorFormatter.formatRegistrationError(e);
       _isSubmitting = false;
       notifyListeners();
       return null;

@@ -8,6 +8,8 @@ class AppSystemInfo {
     required this.versionCode,
     required this.updatesDir,
     required this.canRequestPackageInstalls,
+    this.isTv = false,
+    this.tvOs = 'android_mobile',
   });
 
   final String packageName;
@@ -15,6 +17,8 @@ class AppSystemInfo {
   final int versionCode;
   final String updatesDir;
   final bool canRequestPackageInstalls;
+  final bool isTv;
+  final String tvOs;
 
   String get fullVersion => '$versionName+$versionCode';
 }
@@ -51,6 +55,8 @@ class SystemBridgeService {
           versionCode: (raw['versionCode'] as num?)?.toInt() ?? 1,
           updatesDir: (raw['updatesDir'] ?? '').toString(),
           canRequestPackageInstalls: raw['canRequestPackageInstalls'] == true,
+          isTv: raw['isTv'] == true,
+          tvOs: (raw['tvOs'] ?? 'android_mobile').toString(),
         );
       }
     } on MissingPluginException {

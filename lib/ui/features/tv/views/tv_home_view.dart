@@ -6,6 +6,7 @@ import 'package:witv_tv/data/services/app_update_service.dart';
 
 import '../../../core/app_theme.dart';
 import '../view_models/tv_view_model.dart';
+import 'smart_tv_view.dart';
 import 'widgets/channel_tile.dart';
 import 'widgets/tv_player_panel.dart';
 
@@ -91,10 +92,10 @@ class _TvHomeViewState extends State<TvHomeView> {
                   )
                 : null,
             body: SafeArea(
-              top: !vm.isFullscreen,
-              bottom: !vm.isFullscreen,
-              left: !vm.isFullscreen,
-              right: !vm.isFullscreen,
+              top: !vm.isFullscreen && !vm.isTvMode,
+              bottom: !vm.isFullscreen && !vm.isTvMode,
+              left: !vm.isFullscreen && !vm.isTvMode,
+              right: !vm.isFullscreen && !vm.isTvMode,
               child: _buildBody(vm),
             ),
           ),
@@ -119,7 +120,7 @@ class _TvHomeViewState extends State<TvHomeView> {
               ),
               SizedBox(height: 6),
               Text(
-                'Initialisation de Python et chargement des chaînes',
+                'Préparation des chaînes en direct...',
                 textAlign: TextAlign.center,
                 style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
               ),
@@ -165,6 +166,13 @@ class _TvHomeViewState extends State<TvHomeView> {
             ),
           ),
         ),
+      );
+    }
+
+    if (vm.isTvMode) {
+      return SmartTvView(
+        viewModel: vm,
+        updateService: widget.updateService,
       );
     }
 
@@ -256,6 +264,18 @@ class _TopHeader extends StatelessWidget {
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           const Spacer(),
+          IconButton(
+            key: const Key('tv_mode_btn'),
+            tooltip: 'Mode Smart TV (télécommande)',
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(
+              Icons.tv_rounded,
+              size: 19,
+              color: AppTheme.textSecondary,
+            ),
+            onPressed: () => viewModel.setTvMode(true),
+          ),
+          const SizedBox(width: 4),
           _QualitySelectorButton(viewModel: viewModel),
           const SizedBox(width: 10),
           Text(

@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
+import '../../ui/core/error_formatter.dart';
 import '../models/wan_account.dart';
 import 'system_bridge_service.dart';
 
@@ -113,15 +114,17 @@ class AccountService {
         return account;
       }
       if (response.statusCode == 403) {
-        throw Exception(
-          'Enregistrement refusé par Firestore (403). Vérifiez les règles de sécurité du projet $projectId.',
+        throw const WanUserException(
+          'Service d’inscription temporairement indisponible. Réessayez plus tard.',
         );
       }
-      throw Exception(
-        'Erreur serveur Firestore (${response.statusCode}). Réessayez dans un instant.',
+      throw const WanUserException(
+        'Impossible d’enregistrer votre compte pour le moment. Vérifiez votre connexion.',
       );
     }
 
-    throw Exception('Impossible de générer un identifiant unique. Réessayez.');
+    throw const WanUserException(
+      'Impossible de finaliser la création du compte. Veuillez réessayer.',
+    );
   }
 }

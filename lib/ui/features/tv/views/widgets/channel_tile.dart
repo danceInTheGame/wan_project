@@ -41,22 +41,24 @@ class ChannelTile extends StatelessWidget {
           ),
           child: Row(
             children: [
-              Container(
-                width: 44,
-                height: 36,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? AppTheme.accent
-                      : AppTheme.surfaceElevated,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  channel.badgeLabel,
-                  style: TextStyle(
-                    color: isSelected ? Colors.white : AppTheme.textPrimary,
-                    fontWeight: FontWeight.w700,
-                    fontSize: 13,
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 48, minHeight: 36),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? AppTheme.accent
+                        : AppTheme.surfaceElevated,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    channel.badgeLabel,
+                    style: TextStyle(
+                      color: isSelected ? Colors.white : AppTheme.textPrimary,
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
                   ),
                 ),
               ),

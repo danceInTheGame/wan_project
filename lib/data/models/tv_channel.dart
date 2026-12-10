@@ -36,7 +36,10 @@ class TvChannel {
     final rawCountry = json['country']?.toString();
     final proxy = (json['hls_proxy'] ?? '$baseUrl/hls/$provider/$id.m3u8')
         .toString();
-    final numId = provider == 'witv' ? int.tryParse(id) : null;
+    final rawNum = json['channel_number'];
+    final numId = rawNum is int
+        ? rawNum
+        : (rawNum is num ? rawNum.toInt() : int.tryParse(rawNum?.toString() ?? ''));
     return TvChannel(
       id: id,
       provider: provider,
@@ -51,6 +54,7 @@ class TvChannel {
 
   static String _cleanChannelName(String name) {
     return name
+        .replaceAll(RegExp(r'\s+[0-9a-fA-F]{12,}$'), '')
         .replaceAll(RegExp(r'\s+Fr$', caseSensitive: false), '')
         .replaceAll(RegExp(r'\s+Hd$', caseSensitive: false), ' HD')
         .trim();

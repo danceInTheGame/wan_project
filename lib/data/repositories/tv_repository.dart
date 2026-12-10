@@ -2,6 +2,7 @@ import '../models/stream_info.dart';
 import '../models/tv_channel.dart';
 import '../services/preferences_service.dart';
 import '../services/python_bridge_service.dart';
+import '../services/system_bridge_service.dart';
 import '../services/witv_api_service.dart';
 
 /// Source unique de vérité pour les chaînes WiTV et le serveur Python local.
@@ -10,13 +11,16 @@ class TvRepository {
     required PythonBridgeService bridgeService,
     required WitvApiService apiService,
     required PreferencesService preferencesService,
+    SystemBridgeService? systemBridge,
   })  : _bridgeService = bridgeService,
         _apiService = apiService,
-        _preferencesService = preferencesService;
+        _preferencesService = preferencesService,
+        _systemBridge = systemBridge ?? SystemBridgeService();
 
   final PythonBridgeService _bridgeService;
   final WitvApiService _apiService;
   final PreferencesService _preferencesService;
+  final SystemBridgeService _systemBridge;
 
   String? _baseUrl;
   List<TvChannel>? _cachedChannels;
@@ -70,4 +74,6 @@ class TvRepository {
 
   Future<void> saveQualityMode(String mode) =>
       _preferencesService.saveQualityMode(mode);
+
+  Future<AppSystemInfo> getAppInfo() => _systemBridge.getAppInfo();
 }

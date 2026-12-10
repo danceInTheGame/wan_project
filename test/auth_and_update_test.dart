@@ -1,8 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_test/flutter_test.dart' hide ErrorFormatter;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -12,6 +13,7 @@ import 'package:witv_tv/data/services/account_service.dart';
 import 'package:witv_tv/data/services/app_update_service.dart';
 import 'package:witv_tv/data/services/system_bridge_service.dart';
 import 'package:witv_tv/ui/core/app_theme.dart';
+import 'package:witv_tv/ui/core/error_formatter.dart';
 import 'package:witv_tv/ui/features/auth/view_models/registration_view_model.dart';
 import 'package:witv_tv/ui/features/auth/views/registration_view.dart';
 
@@ -193,5 +195,30 @@ void main() {
     expect(registered, isNotNull);
     expect(registered!.phone, '+33612345678');
     expect(registered!.id, startsWith('WAN-'));
+  });
+
+  test('ErrorFormatter hides raw technical errors from end users', () {
+    final sockMsg = ErrorFormatter.formatPlaybackError(
+      const SocketException('Failed host lookup: 127.0.0.1:45123'),
+      channelName: 'TF1',
+    );
+    expect(sockMsg, contains('Connexion'));
+    expect(sockMsg, isNot(contains('SocketException')));
+    expect(sockMsg, isNot(contains('127.0.0.1')));
+
+    final timeoutMsg = ErrorFormatter.formatRegistrationError(
+      TimeoutException('Future not completed after 20s'),
+    );
+    expect(timeoutMsg, contains('Connexion'));
+    expect(timeoutMsg, isNot(contains('TimeoutException')));
+
+    final technicalPlayback = ErrorFormatter.formatPlaybackError(
+      'ExoPlaybackException: Source error http://127.0.0.1:8080/hls/seg HTTP 502',
+      channelName: 'France 2',
+    );
+    expect(technicalPlayback, contains('France 2'));
+    expect(technicalPlayback, isNot(contains('ExoPlaybackException')));
+    expect(technicalPlayback, isNot(contains('502')));
+    expect(technicalPlayback, isNot(contains('http://')));
   });
 }

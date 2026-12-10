@@ -5598,6 +5598,172 @@ class StreamHub:
         self.save_catalog_cache()
         return counts
 
+    _FOREIGN_WITV_CUES = (
+        "arabic",
+        "usa",
+        "uk",
+        "spain",
+        "poland",
+        "turkey",
+        "deutsch",
+        "italy",
+        "portugal",
+        "sky sports",
+        "sky cinema",
+        "tnt sports",
+        "nbc sports",
+        "bbc america",
+        "movistar",
+        "starz",
+    )
+    _FR_BILINGUAL_COUNTRIES = {"ch", "ca"}
+    _FR_TIER1_COUNTRIES = {"be", "lu", "mc"}
+    _FR_AFRICA_COUNTRIES = {
+        "ci",
+        "sn",
+        "cm",
+        "cd",
+        "cg",
+        "bf",
+        "bj",
+        "ml",
+        "ne",
+        "tg",
+        "ga",
+        "gn",
+        "mg",
+        "ht",
+        "km",
+        "dj",
+        "bi",
+        "rw",
+    }
+    _FR_MAGHREB_COUNTRIES = {"ma", "dz", "tn", "mu"}
+    _FR_NAME_HINTS = (
+        "rts ",
+        "rts1",
+        "rts2",
+        "rtbf",
+        "rtl tvi",
+        "leman",
+        "tva ",
+        "rds ",
+        "ici ",
+        "radio canada",
+        "radio-canada",
+        "tele-quebec",
+        "tele quebec",
+        "france",
+        "francais",
+        "french",
+        "tv5",
+        "canal",
+        "bfm",
+        "noovo",
+        "lcn",
+        "euronews",
+    )
+
+    @staticmethod
+    def _clean_display_name(name: str) -> str:
+        # Retire les suffixes hexadecimaux techniques (ex: Tiji 12869143765e4bc62e1bc)
+        cleaned = re.sub(r"\s+[0-9a-fA-F]{12,}$", "", name.strip())
+        return re.sub(r"\s+", " ", cleaned).strip()
+
+    @classmethod
+    def _canonical_channel_name(cls, name: str) -> str:
+        s = normalize_text(cls._clean_display_name(name))
+        s = s.replace("+", " plus ")
+        s = re.sub(r"\bsports\b", "sport", s)
+        s = re.sub(r"\b(?:fhd|uhd|4k|hd|sd)\b", " ", s)
+        s = re.sub(
+            r"\b(?:fr|belgique|suisse|canada|la chaine)\b$",
+            " ",
+            re.sub(r"\s+", " ", s).strip(),
+        )
+        # Retire 'france' en suffixe sauf pour France 2 / 3 / 4 / 5 / 24 / Info
+        if not re.search(r"\bfrance\s+(?:\d+|info|inter|culture)\b", s):
+            s = re.sub(r"\bfrance\b$", " ", s)
+        s = re.sub(r"[^a-z0-9 ]+", " ", s)
+        return re.sub(r"\s+", " ", s).strip() or normalize_text(name)
+
+    @classmethod
+    def _francophone_tier(cls, ch: Channel) -> int:
+        low = normalize_text(ch.name)
+        cc = (ch.country or "").strip().lower()
+        if ch.provider == "witv":
+            if any(cue in low for cue in cls._FOREIGN_WITV_CUES):
+                return 10
+            return 0
+        if cc == "fr":
+            return 0
+        if cc in cls._FR_TIER1_COUNTRIES:
+            return 1
+        if cc in cls._FR_BILINGUAL_COUNTRIES:
+            return 1 if any(h in low for h in cls._FR_NAME_HINTS) else 10
+        if cc in cls._FR_AFRICA_COUNTRIES:
+            return 2
+        if cc in cls._FR_MAGHREB_COUNTRIES:
+            return 3
+        if any(tag in low for tag in ("francais", "french", "(fr)", "tv5monde", "tv5 monde")):
+            return 3
+        return 10
+
+    def _ordered_wan_channels(self) -> list[Channel]:
+        """Retourne WiTV + TVGarden complets, francophones d'abord, doublons regroupes."""
+        witv_list = list(self._witv_by_id.values())
+        witv_pos = {ch.id: idx for idx, ch in enumerate(witv_list)}
+        all_items = witv_list + list(self._tvgarden_by_id.values())
+
+        grouped: dict[tuple[int, str], list[tuple[int, Channel]]] = {}
+        for ch in all_items:
+            tier = self._francophone_tier(ch)
+            is_non_franco = 1 if tier >= 10 else 0
+            canon = self._canonical_channel_name(ch.name)
+            grouped.setdefault((is_non_franco, canon), []).append((tier, ch))
+
+        def group_sort_key(entry: tuple[tuple[int, str], list[tuple[int, Channel]]]):
+            (is_non_franco, canon), members = entry
+            min_tier = min(t for t, _ in members)
+            has_witv = 0 if any(c.provider == "witv" for _, c in members) else 1
+            min_pos = min(
+                (witv_pos.get(c.id, 999999) for _, c in members if c.provider == "witv"),
+                default=999999,
+            )
+            return (is_non_franco, min_tier, has_witv, min_pos, canon)
+
+        ordered: list[Channel] = []
+        for (_, _), members in sorted(grouped.items(), key=group_sort_key):
+            members.sort(
+                key=lambda item: (
+                    0 if item[1].provider == "witv" else 1,
+                    item[0],
+                    witv_pos.get(item[1].id, 999999),
+                    (item[1].country or "zz").lower(),
+                    item[1].name.lower(),
+                    item[1].id,
+                )
+            )
+            for _, ch in members:
+                clean_name = self._clean_display_name(ch.name)
+                if clean_name != ch.name:
+                    ordered.append(
+                        Channel(
+                            provider=ch.provider,
+                            id=ch.id,
+                            name=clean_name,
+                            country=ch.country,
+                            country_name=ch.country_name,
+                            page_url=ch.page_url,
+                            stream_urls=ch.stream_urls,
+                            youtube_urls=ch.youtube_urls,
+                            geo_blocked=ch.geo_blocked,
+                        )
+                    )
+                else:
+                    ordered.append(ch)
+        return ordered
+
     def list_channels(
         self,
         provider: str = "all",
@@ -5608,7 +5774,9 @@ class StreamHub:
     ) -> list[Channel]:
         self._ensure_catalog()
         items: list[Channel] = []
-        if provider == "unified":
+        if provider == "wan":
+            items = self._ordered_wan_channels()
+        elif provider == "unified":
             items.extend(self._witv_by_id.values())
             prio_cc = {"fr": 0, "be": 1, "ch": 2, "lu": 3, "mc": 4}
             extras = [
@@ -6589,6 +6757,7 @@ class StreamRequestHandler(BaseHTTPRequestHandler):
                     offset=offset,
                 )
                 base = self._base_url()
+                start_num = max(0, offset) + 1
                 self._send_json(
                     200,
                     {
@@ -6596,10 +6765,11 @@ class StreamRequestHandler(BaseHTTPRequestHandler):
                         "channels": [
                             {
                                 **ch.to_dict(),
+                                "channel_number": start_num + idx,
                                 "api_stream": f"{base}/api/stream?provider={quote(ch.provider)}&id={quote(ch.id)}",
                                 "hls_proxy": f"{base}/hls/{quote(ch.provider)}/{quote(ch.id)}.m3u8",
                             }
-                            for ch in items
+                            for idx, ch in enumerate(items)
                         ],
                     },
                     allow_gzip=True,

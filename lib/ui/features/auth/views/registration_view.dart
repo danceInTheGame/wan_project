@@ -109,6 +109,7 @@ class _RegistrationViewState extends State<RegistrationView> {
                         TextField(
                           key: const Key('phone_input'),
                           controller: _phoneController,
+                          autofocus: true,
                           keyboardType: TextInputType.phone,
                           textInputAction: TextInputAction.done,
                           enabled: !vm.isSubmitting,
