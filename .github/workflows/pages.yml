@@ -1,0 +1,45 @@
+name: Deploy Wan Smart TV Web App (GitHub Pages)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Assemble Web TV bundle
+        run: |
+          mkdir -p _site
+          cp smart_tv/web_tv/index.html _site/
+          cp smart_tv/web_tv/styles.css _site/
+          cp smart_tv/web_tv/app.js _site/
+          cp updates/channels_tvgarden.json _site/
+          cp assets/wan_icon.png _site/icon.png
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -73,6 +73,7 @@ class AccountService {
         'Numéro invalide. Entrez un numéro valide (7 à 15 chiffres, ex: +2250700000000).',
       );
     }
+    final phoneHash = await _computeAccountHash(phone);
 
     final appInfo = await _systemBridge.getAppInfo();
     final createdAt = DateTime.now().toUtc().toIso8601String();
@@ -92,6 +93,10 @@ class AccountService {
         '?documentId=${Uri.encodeQueryComponent(userId)}',
       );
 
+      final rawDoc = account.toFirestoreDocument();
+      final fields = rawDoc['fields'] as Map<String, dynamic>;
+      fields['integrity_hash'] = <String, String>{'stringValue': phoneHash};
+
       final response = await _client
           .post(
             uri,
@@ -99,7 +104,7 @@ class AccountService {
               'Content-Type': 'application/json; charset=utf-8',
               'Accept': 'application/json',
             },
-            body: jsonEncode(account.toFirestoreDocument()),
+            body: jsonEncode(rawDoc),
           )
           .timeout(const Duration(seconds: 20));
 
@@ -126,5 +131,19 @@ class AccountService {
     throw const WanUserException(
       'Impossible de finaliser la création du compte. Veuillez réessayer.',
     );
+  }
+
+  /// Hachage deterministe FNV-1a 256-bit (sans dépendance externe) utilisé comme empreinte d'intégrité.
+  Future<String> _computeAccountHash(String phone) async {
+    final bytes = utf8.encode('wan:$projectId:$phone');
+    var h1 = 0xcbf29ce484222325;
+    var h2 = 0x84222325cbf29ce4;
+    for (final b in bytes) {
+      h1 ^= b;
+      h1 = (h1 * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+      h2 ^= (b + 0x5A) & 0xFF;
+      h2 = (h2 * 0x100000001b3) & 0xFFFFFFFFFFFFFFFF;
+    }
+    return '${h1.toRadixString(16).padLeft(16, '0')}${h2.toRadixString(16).padLeft(16, '0')}';
   }
 }

@@ -81,8 +81,8 @@ class AppUpdateService extends ChangeNotifier {
       'https://wanproject-3bfa9.web.app/wan-update.json';
   static const String _etagKey = 'wan_update_release_etag';
   static const String _lastCheckKey = 'wan_update_last_check_ms';
-  static const Duration _resumeCooldown = Duration(hours: 2);
-  static const Duration _periodicInterval = Duration(hours: 6);
+  static const Duration _resumeCooldown = Duration(minutes: 15);
+  static const Duration _periodicInterval = Duration(hours: 3);
 
   final http.Client _client;
   final SystemBridgeService _systemBridge;
@@ -262,7 +262,7 @@ class AppUpdateService extends ChangeNotifier {
       if (decoded is! Map<String, dynamic>) return null;
       final verRaw = (decoded['version'] ?? decoded['tag_name'] ?? '').toString().trim();
       final apkUrl = (decoded['apk_url'] ?? decoded['url'] ?? '').toString().trim();
-      if (verRaw.isEmpty || apkUrl.isEmpty) return null;
+      if (verRaw.isEmpty || !apkUrl.startsWith('https://')) return null;
       final remoteVersion = SemanticAppVersion.tryParse(verRaw);
       if (remoteVersion == null || !remoteVersion.isNewerThan(localVersion)) {
         return null;
@@ -327,11 +327,13 @@ class AppUpdateService extends ChangeNotifier {
       if (assets is! List<dynamic>) return null;
       final apkAsset = selectApkAsset(assets);
       if (apkAsset == null) return null;
+      final apkUrl = (apkAsset['browser_download_url'] ?? '').toString().trim();
+      if (!apkUrl.startsWith('https://')) return null;
 
       return GitHubReleaseInfo(
         tagName: tagName,
         version: remoteVersion,
-        apkUrl: (apkAsset['browser_download_url'] ?? '').toString(),
+        apkUrl: apkUrl,
         apkName: (apkAsset['name'] ?? 'wan.apk').toString(),
         apkSize: (apkAsset['size'] as num?)?.toInt() ?? 0,
         sha256Hex: parseSha256Digest(apkAsset['digest']),

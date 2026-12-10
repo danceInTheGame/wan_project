@@ -130,7 +130,7 @@ class MainActivity : FlutterActivity() {
                         }
                         executor.execute {
                             try {
-                                val archiveInfo = getArchivePackageInfo(path)
+                                val archiveInfo = getArchivePackageInfo(path, withSignatures = true)
                                 if (archiveInfo == null) {
                                     mainHandler.post {
                                         result.success(mapOf("valid" to false))
@@ -143,7 +143,14 @@ class MainActivity : FlutterActivity() {
                                     @Suppress("DEPRECATION")
                                     archiveInfo.versionCode.toLong()
                                 }
-                                val validPkg = archiveInfo.packageName == packageName
+                                val installedCerts = extractCertDigests(
+                                    getCurrentPackageInfo(withSignatures = true)
+                                )
+                                val archiveCerts = extractCertDigests(archiveInfo)
+                                val certMatches = installedCerts.isNotEmpty() &&
+                                    archiveCerts.isNotEmpty() &&
+                                    installedCerts.any { it in archiveCerts }
+                                val validPkg = archiveInfo.packageName == packageName && certMatches
                                 mainHandler.post {
                                     result.success(
                                         mapOf(
@@ -196,8 +203,14 @@ class MainActivity : FlutterActivity() {
                                 result.success("NEED_PERMISSION")
                                 return@setMethodCallHandler
                             }
-                            val archive = getArchivePackageInfo(path)
-                            if (archive == null || archive.packageName != packageName) {
+                            val archive = getArchivePackageInfo(path, withSignatures = true)
+                            val installedCerts = extractCertDigests(
+                                getCurrentPackageInfo(withSignatures = true)
+                            )
+                            val archiveCerts = archive?.let { extractCertDigests(it) } ?: emptySet()
+                            val certOk = installedCerts.isNotEmpty() &&
+                                installedCerts.any { it in archiveCerts }
+                            if (archive == null || archive.packageName != packageName || !certOk) {
                                 result.success("INVALID_APK")
                                 return@setMethodCallHandler
                             }
@@ -295,22 +308,57 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun getCurrentPackageInfo(): PackageInfo {
+    private fun getCurrentPackageInfo(withSignatures: Boolean = false): PackageInfo {
+        val flags = if (withSignatures) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+        } else {
+            0
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+            packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(flags.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageInfo(packageName, 0)
+            packageManager.getPackageInfo(packageName, flags)
         }
     }
 
-    private fun getArchivePackageInfo(path: String): PackageInfo? {
+    private fun getArchivePackageInfo(path: String, withSignatures: Boolean = false): PackageInfo? {
+        val flags = if (withSignatures) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                PackageManager.GET_SIGNATURES
+            }
+        } else {
+            0
+        }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            packageManager.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(0))
+            packageManager.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(flags.toLong()))
         } else {
             @Suppress("DEPRECATION")
-            packageManager.getPackageArchiveInfo(path, 0)
+            packageManager.getPackageArchiveInfo(path, flags)
         }
+    }
+
+    private fun extractCertDigests(info: PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            info.signingInfo?.apkContentsSigners
+        } else {
+            @Suppress("DEPRECATION")
+            info.signatures
+        }
+        if (sigs.isNullOrEmpty()) return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig ->
+            md.reset()
+            md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) }
+        }.toSet()
     }
 
     private fun getOrCreateVaultKey(): SecretKey {
