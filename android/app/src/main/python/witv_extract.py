@@ -37,8 +37,15 @@ Exemples API HTTP (apres --serve) :
     GET /api/channels?provider=tvgarden&country=fr&q=france&limit=20
     GET /api/stream?provider=tvgarden&id=BHz2nmyP4OPXlU
     GET /api/stream?provider=witv&id=8&refresh=1
+    GET /api/stream?provider=witv&id=8&strict=1   (verification bloquante)
     GET /hls/witv/8.m3u8
     GET /hls/tvgarden/BHz2nmyP4OPXlU.m3u8
+
+Par defaut /api/stream repond en mode rapide (pas de sonde de segment) et
+reutilise le dernier flux valide mis en cache sur disque (streams_cache.json) :
+l'app affiche la premiere image sans attendre. La verification lourde, la
+bascule de serveur et le renouvellement de token sont faits par le proxy HLS
+pendant la lecture ; `strict=1` force l'ancienne verification bloquante.
 
 Dependances : requests (pip install requests).
 Optionnel   : mpv / ffplay / vlc (lecture), yt-dlp (chaines YouTube TVGarden).
@@ -64,7 +71,7 @@ import time
 import unicodedata
 import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Iterable, Optional
@@ -104,8 +111,37 @@ BAD_CANDIDATE_COOLDOWN = float(os.environ.get("WITV_BAD_COOLDOWN", "180"))
 ECO_MAX_BANDWIDTH = int(os.environ.get("WITV_ECO_MAX_BW", "1200000"))
 DEFAULT_CONNECT_TIMEOUT = float(os.environ.get("WITV_CONNECT_TIMEOUT", "4.5"))
 SERVER_STATS_FILE = CACHE_DIR / "server_stats.json"
+STREAM_CACHE_FILE = CACHE_DIR / "streams_cache.json"
+
+# Budget de resolution rapide : on veut une premiere image tres vite, la
+# verification lourde est faite par le proxy HLS pendant la lecture.
+FAST_FETCH_TIMEOUT = float(os.environ.get("WITV_FAST_TIMEOUT", "8.0"))
+EXTRACT_BUDGET = float(os.environ.get("WITV_EXTRACT_BUDGET", "9.0"))
+MAX_FAST_CANDIDATES = int(os.environ.get("WITV_FAST_CANDIDATES", "3"))
+STREAM_CACHE_MAX_AGE = float(os.environ.get("WITV_STREAM_CACHE_MAX_AGE", "86400"))
+CATALOG_ORDER_TTL = float(os.environ.get("WITV_ORDER_TTL", "300"))
 
 EXPIRED_HTTP_STATUS = {401, 403, 404, 410, 425}
+_TRANSIENT_ERROR_HINTS = (
+    "timeout",
+    "timed out",
+    "connection",
+    "temporary failure",
+    "temporarily unavailable",
+    "reset by peer",
+    "unreachable",
+    "max retries",
+    "ssl",
+    "eof occurred",
+)
+
+
+def is_transient_error(exc: Any) -> bool:
+    """Vrai pour une panne reseau passagere (a ne pas imputer au serveur)."""
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+        return True
+    low = str(exc).lower()
+    return any(hint in low for hint in _TRANSIENT_ERROR_HINTS)
 
 CHANNEL_RE = re.compile(r"^/chaines-live/[0-9]+-[^/?#]+\.html$")
 LISTING_RE = re.compile(r"^/chaines-live/(?:[a-z0-9-]+/)*(?:page/[0-9]+/)?$")
@@ -242,7 +278,9 @@ class HttpClient:
         self.retries = retries
         self._local = threading.local()
 
-    def session(self, fresh: bool = False) -> requests.Session:
+    def session(
+        self, fresh: bool = False, retries: Optional[int] = None
+    ) -> requests.Session:
         sess = None if fresh else getattr(self._local, "session", None)
         if sess is None:
             sess = requests.Session()
@@ -254,11 +292,12 @@ class HttpClient:
                     "Connection": "keep-alive",
                 }
             )
+            n_retries = self.retries if retries is None else max(0, int(retries))
             retry = Retry(
-                total=self.retries,
-                connect=self.retries,
-                read=self.retries,
-                status=self.retries,
+                total=n_retries,
+                connect=n_retries,
+                read=n_retries,
+                status=n_retries,
                 backoff_factor=0.35,
                 status_forcelist=(429, 500, 502, 503, 504),
                 allowed_methods=("GET", "POST", "HEAD"),
@@ -279,7 +318,11 @@ class HttpClient:
         if isinstance(raw, (tuple, list)) and len(raw) == 2:
             return float(raw[0]), float(raw[1])
         val = float(raw)
-        return min(DEFAULT_CONNECT_TIMEOUT, val), max(val, 18.0)
+        # Le delai de lecture doit respecter la valeur demandee : l'ancien
+        # plancher de 18s transformait chaque requete lente en attente de 18s
+        # (x3 retries), ce qui bloquait l'ouverture d'une chaine.
+        connect = min(DEFAULT_CONNECT_TIMEOUT, val)
+        return connect, max(val, 6.0)
 
     def get(
         self,
@@ -325,6 +368,36 @@ class HttpClient:
 # ---------------------------------------------------------------------------
 # Modeles de donnees
 # ---------------------------------------------------------------------------
+class _SessionHttpClient:
+    """Adaptateur minimal pour reutiliser la session HTTP de l'extraction.
+
+    Evite un nouveau handshake TCP/TLS pour la playlist et la sonde de segment
+    (la page et le lecteur viennent deja d'ouvrir la connexion).
+    """
+
+    def __init__(self, session: "requests.Session", timeout: float):
+        self.session = session
+        self.timeout = timeout
+
+    def get(
+        self,
+        url: str,
+        headers: Optional[dict[str, str]] = None,
+        cookies: Optional[dict[str, str]] = None,
+        timeout: Optional[float] = None,
+        stream: bool = False,
+        **kwargs: Any,
+    ) -> "requests.Response":
+        return self.session.get(
+            url,
+            headers=headers or {},
+            cookies=cookies,
+            timeout=self.timeout if timeout is None else timeout,
+            stream=stream,
+            **kwargs,
+        )
+
+
 @dataclass
 class Channel:
     provider: str
@@ -423,6 +496,32 @@ class Stream:
             hdrs["Origin"] = self.origin
         hdrs.update(self.headers)
         return hdrs
+
+    def to_cache_dict(self) -> dict[str, Any]:
+        """Representation compacte et persistable (sans la liste des sources)."""
+        data = asdict(self)
+        data.pop("sources", None)
+        sig = data.get("last_playlist_sig")
+        if isinstance(sig, list):
+            data["last_playlist_sig"] = (
+                tuple(sig) if sig else None
+            )
+        return data
+
+    @classmethod
+    def from_cache_dict(cls, data: dict[str, Any]) -> "Stream":
+        allowed = {f.name for f in fields(cls)}
+        clean = {k: v for k, v in data.items() if k in allowed}
+        sig = clean.get("last_playlist_sig")
+        if isinstance(sig, (list, tuple)) and len(sig) == 2:
+            seq, segs = sig
+            clean["last_playlist_sig"] = (
+                str(seq),
+                tuple(str(x) for x in segs) if isinstance(segs, (list, tuple)) else (),
+            )
+        else:
+            clean["last_playlist_sig"] = None
+        return cls(**clean)
 
     def to_dict(
         self, proxy_base: Optional[str] = None, quality: Optional[str] = None
@@ -887,6 +986,7 @@ class Extractor:
         preserve_master: bool = False,
         quality: str = "auto",
         server_stats: Optional[ServerStats] = None,
+        fast: bool = False,
     ):
         self.client = client or WitvClient(timeout=timeout)
         self.verify = verify
@@ -894,6 +994,10 @@ class Extractor:
         self.preserve_master = preserve_master
         self.quality = quality if quality in ("auto", "eco", "hd") else "auto"
         self.server_stats = server_stats
+        self.fast = fast
+        self.fetch_timeout = (
+            min(float(timeout), FAST_FETCH_TIMEOUT) if fast else float(timeout)
+        )
 
     def _quality_affinity(self, label: str) -> int:
         low = (label or "").lower()
@@ -936,7 +1040,11 @@ class Extractor:
         channel_id: str = "",
     ) -> Source:
         t0 = time.monotonic()
-        http = self.client.http
+        http = (
+            _SessionHttpClient(sess, self.fetch_timeout)
+            if sess is not None
+            else self.client.http
+        )
         src = Source(
             token=token,
             player=player_url,
@@ -1033,8 +1141,10 @@ class Extractor:
             "Sec-Fetch-Site": "same-origin",
         }
         if sess is not None:
-            return sess.get(player_url, headers=headers, timeout=self.client.timeout)
-        return self.client.get(player_url, referer=referer, headers=headers)
+            return sess.get(player_url, headers=headers, timeout=self.fetch_timeout)
+        return self.client.get(
+            player_url, referer=referer, headers=headers, timeout=self.fetch_timeout
+        )
 
     @staticmethod
     def _parse_server_buttons(player_html: str) -> list[tuple[str, str]]:
@@ -1093,7 +1203,7 @@ class Extractor:
                             "Accept": "application/json, text/javascript, */*; q=0.01",
                             "X-Requested-With": "XMLHttpRequest",
                         },
-                        timeout=self.client.timeout,
+                        timeout=self.fetch_timeout,
                     )
                 else:
                     r = self.client.get(target, referer=player_url, ajax=True)
@@ -1112,7 +1222,9 @@ class Extractor:
     ) -> tuple[ChannelResult, dict[str, str]]:
         # Utilise une session isolee pour conserver des cookies propres par chaine
         excluded = exclude_candidates or set()
-        sess = self.client.http.session(fresh=True)
+        # En mode rapide, pas de retries automatiques caches : ils
+        # multiplieraient les timeouts avant d'afficher la premiere image.
+        sess = self.client.http.session(fresh=True, retries=0 if self.fast else None)
         try:
             r = sess.get(
                 page_url,
@@ -1122,7 +1234,7 @@ class Extractor:
                     "Sec-Fetch-Mode": "navigate",
                     "Sec-Fetch-Site": "none",
                 },
-                timeout=self.client.timeout,
+                timeout=self.fetch_timeout,
             )
             m_id = re.search(r"/chaines-live/(\d+)-", page_url)
             cid = m_id.group(1) if m_id else ""
@@ -1182,7 +1294,7 @@ class Extractor:
                                         "Content-Type": "application/x-www-form-urlencoded",
                                         "X-Requested-With": "XMLHttpRequest",
                                     },
-                                    timeout=self.client.timeout,
+                                    timeout=self.fetch_timeout,
                                 )
                                 path = resp.json().get("u")
                                 if path:
@@ -1196,10 +1308,30 @@ class Extractor:
 
             seen_servers: set[str] = set()
             seen_player_paths: set[str] = set()
+            t_start = time.monotonic()
+            evaluated = 0
+
+            hard_deadline = t_start + (EXTRACT_BUDGET if self.fast else float("inf"))
+
+            def budget_exhausted() -> bool:
+                if not self.fast:
+                    return False
+                elapsed = time.monotonic() - t_start
+                # Garde-fou absolu : une chaine reellement morte ne doit pas
+                # immobiliser l'utilisateur pendant des dizaines de secondes.
+                if elapsed >= hard_deadline:
+                    return True
+                if not result.working:
+                    return False
+                # Des qu'une source jouable existe on ne sacrifie plus
+                # l'ouverture de la chaine pour en tester d'autres.
+                return evaluated >= MAX_FAST_CANDIDATES or elapsed >= EXTRACT_BUDGET
 
             for src_idx, (token, path) in enumerate(player_entries, 1):
                 if path in seen_player_paths:
                     continue
+                if budget_exhausted():
+                    return result, sess.cookies.get_dict()
                 seen_player_paths.add(path)
 
                 base_player_url = urljoin(page_url, path)
@@ -1245,6 +1377,7 @@ class Extractor:
                 )
 
                 if default_key not in excluded and not defer_default:
+                    evaluated += 1
                     src = self._evaluate_player_html(
                         timed_url,
                         token,
@@ -1304,6 +1437,9 @@ class Extractor:
                                     )
                                 )
                                 continue
+                            if budget_exhausted():
+                                return result, sess.cookies.get_dict()
+                            evaluated += 1
                             src = self._evaluate_player_html(
                                 srv_url,
                                 token,
@@ -1323,7 +1459,13 @@ class Extractor:
                             if max_sources and len(result.sources) >= max_sources and result.working:
                                 return result, sess.cookies.get_dict()
                         except Exception as exc:
-                            if self.server_stats and result.channel_id:
+                            # Un timeout reseau n'est pas un serveur "mauvais" :
+                            # ne le penalise pas pour les resolutions suivantes.
+                            if (
+                                self.server_stats
+                                and result.channel_id
+                                and not is_transient_error(exc)
+                            ):
                                 self.server_stats.record(result.channel_id, cand_key, False)
                             result.sources.append(
                                 Source(
@@ -1336,6 +1478,7 @@ class Extractor:
                             )
 
                 if defer_default and default_key not in excluded:
+                    evaluated += 1
                     src = self._evaluate_player_html(
                         timed_url,
                         token,
@@ -1377,7 +1520,7 @@ class Extractor:
         if retry_on_expired and not res.working:
             errs = " ".join(s.error or "" for s in res.sources).lower()
             if any(k in errs for k in ("expire", "notice", "401", "403", "410")):
-                time.sleep(0.4)
+                time.sleep(0.15 if self.fast else 0.4)
                 res, _ = self._extract_once(page_url, max_sources=max_sources)
         return res
 
@@ -1394,14 +1537,21 @@ class Extractor:
         if "://" not in page_url:
             page_url = "https://" + page_url
 
+        t0 = time.monotonic()
         res, cookies = self._extract_once(
             page_url, exclude_candidates=exclude_candidates
         )
         if not res.working:
-            time.sleep(0.35)
-            res, cookies = self._extract_once(
-                page_url, exclude_candidates=exclude_candidates
-            )
+            # Une seule seconde chance, sans repayer une longue attente : la
+            # plupart des echecs sont des tokens deja re-signes au 2e passage.
+            # En mode rapide on ne relance pas si le premier essai a deja
+            # consomme le budget (chaine probablement morte).
+            elapsed = time.monotonic() - t0
+            if not self.fast or elapsed < (EXTRACT_BUDGET * 0.5):
+                time.sleep(0.15 if self.fast else 0.35)
+                res, cookies = self._extract_once(
+                    page_url, exclude_candidates=exclude_candidates
+                )
 
         chosen = next((s for s in res.working if s.verified), None) or next(
             (s for s in res.working), None
@@ -1743,6 +1893,7 @@ class TvGardenProvider:
         channel: Channel,
         refresh_catalog: bool = False,
         verify: Optional[bool] = None,
+        fast: bool = False,
     ) -> Stream:
         target = channel
         if refresh_catalog and target.country:
@@ -1755,8 +1906,10 @@ class TvGardenProvider:
                 pass
 
         res = self.extract(target, all_sources=False, verify=verify)
-        if not res.working and not refresh_catalog and target.country:
-            # Re-tente en rafraichissant la liste du pays (URL/token mis a jour)
+        if not res.working and not refresh_catalog and not fast and target.country:
+            # Re-tente en rafraichissant la liste du pays (URL/token mis a jour).
+            # En mode rapide on evite cette requete supplementaire : le proxy
+            # HLS/la nouvelle tentative utilisateur s'en chargera si besoin.
             try:
                 fresh_list = self.fetch_country(target.country)
                 match = next((c for c in fresh_list if c.id == target.id), None)
@@ -5417,7 +5570,10 @@ class StreamHub:
         witv_ttl: float = WITV_TTL,
         tvgarden_ttl: float = TVGARDEN_TTL,
     ):
-        self.http = HttpClient(timeout=timeout, retries=3)
+        # 1 retry maximum : les couches superieures (extracteur, proxy,
+        # reprise Range) gere deja les echecs. Trois retries multipliaient les
+        # timeouts par 3 avant meme d'afficher la chaine.
+        self.http = HttpClient(timeout=timeout, retries=1)
         self.verify = verify
         self.allow_youtube = allow_youtube
         self.witv_ttl = witv_ttl
@@ -5434,6 +5590,18 @@ class StreamHub:
             quality="auto",
             server_stats=self.server_stats,
         )
+        # Extracteur "fast" : pas de sonde de segment, budget court, utilise
+        # pour afficher la premiere image sans faire attendre l'utilisateur.
+        self.fast_extractor = Extractor(
+            client=self.witv_client,
+            timeout=timeout,
+            verify=False,
+            all_sources=False,
+            preserve_master=True,
+            quality="auto",
+            server_stats=self.server_stats,
+            fast=True,
+        )
         self.tvgarden = TvGardenProvider(
             http=self.http, verify=verify, allow_youtube=allow_youtube
         )
@@ -5442,6 +5610,9 @@ class StreamHub:
         self._witv_by_id: dict[str, Channel] = {}
         self._tvgarden_by_id: dict[str, Channel] = {}
         self._catalog_loaded = False
+        self._order_lock = threading.Lock()
+        self._ordered_cache: Optional[list[Channel]] = None
+        self._ordered_cache_at = 0.0
 
         self._stream_lock = threading.Lock()
         self._channel_locks: dict[str, threading.Lock] = {}
@@ -5450,6 +5621,71 @@ class StreamHub:
         self._bw_lock = threading.Lock()
         self._bw_bps: Optional[float] = None
         self._bw_samples: int = 0
+        self._stream_cache_lock = threading.Lock()
+        self._stream_cache_dirty = False
+        self._stream_cache_last_save = 0.0
+        self._load_stream_cache()
+
+    # -- Cache disque "last known good" ------------------------------------
+    def _load_stream_cache(self) -> None:
+        """Recharge les flux resolus recemment pour un demarrage quasi instantane."""
+        try:
+            if not STREAM_CACHE_FILE.exists():
+                return
+            raw = json.loads(STREAM_CACHE_FILE.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            ts = now()
+            loaded: dict[str, Stream] = {}
+            for key, item in raw.items():
+                if not isinstance(item, dict) or ":" not in str(key):
+                    continue
+                try:
+                    stream = Stream.from_cache_dict(item)
+                except Exception:
+                    continue
+                created = float(stream.created_at or 0.0)
+                if created and ts - created > STREAM_CACHE_MAX_AGE:
+                    continue
+                if stream.expires_at and stream.is_expired(margin=0.0):
+                    continue
+                loaded[str(key)] = stream
+            if loaded:
+                self._streams.update(loaded)
+        except Exception:
+            pass
+
+    def _save_stream_cache(self, force: bool = False) -> None:
+        ts = now()
+        with self._stream_cache_lock:
+            if not self._stream_cache_dirty:
+                return
+            if not force and ts - self._stream_cache_last_save < 5.0:
+                return
+            try:
+                with self._stream_lock:
+                    payload = {
+                        key: stream.to_cache_dict()
+                        for key, stream in self._streams.items()
+                        if not stream.is_expired(margin=0.0)
+                    }
+                STREAM_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+                tmp = STREAM_CACHE_FILE.with_suffix(".tmp")
+                tmp.write_text(
+                    json.dumps(payload, separators=(",", ":"), ensure_ascii=False),
+                    encoding="utf-8",
+                )
+                tmp.replace(STREAM_CACHE_FILE)
+                self._stream_cache_last_save = ts
+                self._stream_cache_dirty = False
+            except Exception:
+                pass
+
+    def _remember_stream(self, key: str, stream: Stream) -> None:
+        with self._stream_lock:
+            self._streams[key] = stream
+            self._stream_cache_dirty = True
+        self._save_stream_cache()
 
     def record_bandwidth(self, num_bytes: int, elapsed_s: float) -> None:
         if num_bytes < 8192 or elapsed_s <= 0.02:
@@ -5595,6 +5831,7 @@ class StreamHub:
                     self._tvgarden_by_id[ch.id] = ch
             counts["tvgarden"] = len(items)
 
+        self._invalidate_order_cache()
         self.save_catalog_cache()
         return counts
 
@@ -5709,8 +5946,28 @@ class StreamHub:
             return 3
         return 10
 
+    def _invalidate_order_cache(self) -> None:
+        with self._order_lock:
+            self._ordered_cache = None
+            self._ordered_cache_at = 0.0
+
+    def warm_catalog_listing(self) -> None:
+        """Precalcule l'ordre 'wan' pour que l'app ouvre la liste sans attendre."""
+        try:
+            self._ensure_catalog()
+            self._ordered_wan_channels()
+        except Exception:
+            pass
+
     def _ordered_wan_channels(self) -> list[Channel]:
         """Retourne WiTV + TVGarden complets, francophones d'abord, doublons regroupes."""
+        with self._order_lock:
+            if (
+                self._ordered_cache is not None
+                and (now() - self._ordered_cache_at) < CATALOG_ORDER_TTL
+            ):
+                return list(self._ordered_cache)
+
         witv_list = list(self._witv_by_id.values())
         witv_pos = {ch.id: idx for idx, ch in enumerate(witv_list)}
         all_items = witv_list + list(self._tvgarden_by_id.values())
@@ -5762,7 +6019,11 @@ class StreamHub:
                     )
                 else:
                     ordered.append(ch)
-        return ordered
+
+        with self._order_lock:
+            self._ordered_cache = ordered
+            self._ordered_cache_at = now()
+        return list(ordered)
 
     def list_channels(
         self,
@@ -5881,6 +6142,7 @@ class StreamHub:
                 try:
                     for item in self.tvgarden.fetch_country(country):
                         self._tvgarden_by_id[item.id] = item
+                    self._invalidate_order_cache()
                     ch = self._tvgarden_by_id.get(channel_id)
                 except Exception:
                     pass
@@ -5891,6 +6153,8 @@ class StreamHub:
         key = f"{provider}:{channel_id}"
         with self._stream_lock:
             self._streams.pop(key, None)
+            self._stream_cache_dirty = True
+        self._save_stream_cache(force=True)
 
     def get_stream(
         self,
@@ -5901,13 +6165,20 @@ class StreamHub:
         verify: Optional[bool] = None,
         next_source: bool = False,
         quality: Optional[str] = None,
+        fast: Optional[bool] = None,
     ) -> Stream:
-        """Renvoie un Stream valide, en rafraichissant automatiquement si expire."""
+        """Renvoie un Stream valide, en rafraichissant automatiquement si expire.
+
+        `fast=True` privilegie la latence : pas de sonde de segment bloquante,
+        budget d'extraction court. Le proxy HLS verifie ensuite la lecture et
+        ne bascule de serveur que sur une panne confirmee.
+        """
         qual = (
             quality.lower()
             if quality and quality.lower() in ("auto", "eco", "hd")
             else "auto"
         )
+        do_fast = (verify is False) if fast is None else bool(fast)
         if provider:
             prov = provider.lower()
             cid = target.strip()
@@ -5947,12 +6218,16 @@ class StreamHub:
                         f"Chaine WiTV '{cid}' introuvable (passez son URL complete)"
                     )
                 bad = self._active_bad_candidates(key)
-                eff_verify = self.verify if verify is None else verify
+                # Une resolution rapide ne bloque jamais sur la sonde segment :
+                # le proxy HLS fera la verification pendant la lecture.
+                eff_verify = (self.verify if verify is None else verify) and not do_fast
                 try:
-                    ext = (
-                        self.witv_extractor
-                        if eff_verify == self.witv_extractor.verify and qual == "auto"
-                        else Extractor(
+                    if do_fast and qual == "auto":
+                        ext = self.fast_extractor
+                    elif eff_verify == self.witv_extractor.verify and qual == "auto":
+                        ext = self.witv_extractor
+                    else:
+                        ext = Extractor(
                             client=self.witv_client,
                             timeout=self.http.timeout,
                             verify=eff_verify,
@@ -5960,8 +6235,8 @@ class StreamHub:
                             preserve_master=True,
                             quality=qual,
                             server_stats=self.server_stats,
+                            fast=do_fast,
                         )
-                    )
                     try:
                         stream = ext.extract_stream(
                             url,
@@ -5988,7 +6263,10 @@ class StreamHub:
                             continue
                         try:
                             resolved = self.tvgarden.resolve(
-                                tvg_ch, refresh_catalog=force, verify=verify
+                                tvg_ch,
+                                refresh_catalog=force,
+                                verify=(False if do_fast else verify),
+                                fast=do_fast,
                             )
                             exp = url_expiry(resolved.url)
                             resolved.provider = "witv"
@@ -6012,7 +6290,10 @@ class StreamHub:
                 if ch is None:
                     raise KeyError(f"Chaine TVGarden '{cid}' introuvable")
                 stream = self.tvgarden.resolve(
-                    ch, refresh_catalog=force, verify=verify
+                    ch,
+                    refresh_catalog=force,
+                    verify=(False if do_fast else verify),
+                    fast=do_fast,
                 )
                 exp = url_expiry(stream.url)
                 stream.expires_at = (
@@ -6023,9 +6304,8 @@ class StreamHub:
             else:
                 raise ValueError(f"Fournisseur inconnu : {prov}")
 
-            with self._stream_lock:
-                stream.quality = qual
-                self._streams[key] = stream
+            stream.quality = qual
+            self._remember_stream(key, stream)
             return stream
 
     def extract_result(
@@ -6083,6 +6363,27 @@ class StreamHub:
         )
         return (seq, tuple(segs[:6])), target_dur, looping
 
+    def _refresh_for_playback(
+        self,
+        stream: Stream,
+        quality: str,
+        rotate: bool,
+    ) -> Stream:
+        """Re-resout un flux pour la lecture.
+
+        `rotate=False` garde le meme serveur (simple renouvellement de token),
+        `rotate=True` autorise une bascule : a n'utiliser que sur panne confirmee.
+        """
+        return self.get_stream(
+            stream.channel_id,
+            provider=stream.provider,
+            force=True,
+            verify=False,
+            next_source=rotate,
+            quality=quality,
+            fast=True,
+        )
+
     def fetch_playlist(
         self,
         target: str,
@@ -6096,9 +6397,10 @@ class StreamHub:
             target,
             provider=provider,
             force=force,
-            verify=self.verify,
+            verify=False,
             next_source=next_source,
             quality=quality,
+            fast=True,
         )
         for attempt in range(2):
             try:
@@ -6108,82 +6410,83 @@ class StreamHub:
                     cookies=stream.cookies or None,
                     timeout=min(self.http.timeout, 12.0),
                 )
-                valid_hls = (
-                    r.status_code == 200
-                    and is_hls(r.text)
-                    and "vp=d2l0dl9ub3RpY2UubTN1OA" not in r.text
-                    and "vp=notice" not in r.text
-                    and "vc=notice" not in r.text
-                )
-                if valid_hls:
-                    sig, target_dur, looping = self._playlist_health(r.text)
-                    stalled = False
-                    if (
-                        stream.provider == "witv"
-                        and "#EXT-X-STREAM-INF" not in r.text
-                        and not looping
-                    ):
-                        if stream.last_playlist_sig is None:
-                            stream.last_playlist_sig = sig
-                            stream.last_sig_changed_at = now()
-                            stream.stagnant_polls = 0
-                        elif sig == stream.last_playlist_sig:
-                            stream.stagnant_polls += 1
-                            slow = self.is_slow_network()
-                            min_polls = 4 if slow else 3
-                            stall_limit = (
-                                max(3.5 * target_dur, 42.0)
-                                if slow
-                                else max(2.5 * target_dur, 28.0)
-                            )
-                            if (
-                                stream.stagnant_polls >= min_polls
-                                and (now() - stream.last_sig_changed_at) >= stall_limit
-                            ):
-                                stalled = True
-                        else:
-                            stream.last_playlist_sig = sig
-                            stream.last_sig_changed_at = now()
-                            stream.stagnant_polls = 0
-
-                    if not looping and not stalled:
-                        return stream, r.text
-
-                    if attempt == 0 and stream.provider == "witv":
-                        stream = self.get_stream(
-                            stream.channel_id,
-                            provider=stream.provider,
-                            force=True,
-                            verify=self.verify,
-                            next_source=True,
-                            quality=quality,
-                        )
-                        continue
-                    return stream, r.text
-
-                if attempt == 0:
-                    stream = self.get_stream(
-                        stream.channel_id,
-                        provider=stream.provider,
-                        force=True,
-                        verify=self.verify,
-                        next_source=(stream.provider == "witv"),
-                        quality=quality,
-                    )
-                    continue
-                raise RuntimeError(f"Playlist HTTP {r.status_code}")
             except Exception:
+                # Coupure reseau / timeout : ce n'est pas la faute du serveur.
+                # On retente le meme flux avant d'envisager une bascule.
                 if attempt == 0:
-                    stream = self.get_stream(
-                        stream.channel_id,
-                        provider=stream.provider,
-                        force=True,
-                        verify=self.verify,
-                        next_source=(stream.provider == "witv"),
-                        quality=quality,
+                    time.sleep(0.15)
+                    stream = self._refresh_for_playback(
+                        stream, quality, rotate=False
                     )
                     continue
                 raise
+
+            fatal_status = r.status_code in EXPIRED_HTTP_STATUS
+            invalid_hls = not (
+                r.status_code == 200
+                and is_hls(r.text)
+                and "vp=d2l0dl9ub3RpY2UubTN1OA" not in r.text
+                and "vp=notice" not in r.text
+                and "vc=notice" not in r.text
+            )
+
+            if not invalid_hls:
+                sig, target_dur, looping = self._playlist_health(r.text)
+                stalled = False
+                if (
+                    stream.provider == "witv"
+                    and "#EXT-X-STREAM-INF" not in r.text
+                    and not looping
+                ):
+                    if stream.last_playlist_sig is None:
+                        stream.last_playlist_sig = sig
+                        stream.last_sig_changed_at = now()
+                        stream.stagnant_polls = 0
+                    elif sig == stream.last_playlist_sig:
+                        stream.stagnant_polls += 1
+                        slow = self.is_slow_network()
+                        min_polls = 4 if slow else 3
+                        stall_limit = (
+                            max(3.5 * target_dur, 42.0)
+                            if slow
+                            else max(2.5 * target_dur, 28.0)
+                        )
+                        if (
+                            stream.stagnant_polls >= min_polls
+                            and (now() - stream.last_sig_changed_at) >= stall_limit
+                        ):
+                            stalled = True
+                    else:
+                        stream.last_playlist_sig = sig
+                        stream.last_sig_changed_at = now()
+                        stream.stagnant_polls = 0
+
+                if not looping and not stalled:
+                    return stream, r.text
+
+                # Boucle/stagnation confirmee : la bascule est justifiee.
+                if attempt == 0:
+                    stream = self._refresh_for_playback(
+                        stream, quality, rotate=True
+                    )
+                    continue
+                return stream, r.text
+
+            # Playlist invalide. Seule une expiration/anti-bot averee justifie
+            # de changer de serveur ; un 5xx/429 est transient.
+            transient = (
+                not fatal_status
+                and r.status_code != 200
+                and (r.status_code == 429 or r.status_code >= 500 or r.status_code == 0)
+            )
+            if attempt == 0:
+                time.sleep(0.15 if transient else 0.0)
+                stream = self._refresh_for_playback(
+                    stream, quality, rotate=not transient
+                )
+                continue
+            raise RuntimeError(f"Playlist HTTP {r.status_code}")
+
         raise RuntimeError("Impossible de recuperer la playlist HLS")
 
     def stats(self) -> dict[str, Any]:
@@ -6784,6 +7087,10 @@ class StreamRequestHandler(BaseHTTPRequestHandler):
                 force = q1("refresh") in ("1", "true", "yes")
                 next_source = q1("next_source") in ("1", "true", "yes")
                 verify = q1("verify") in ("1", "true", "yes")
+                # Par defaut l'API repond vite : la verification lourde est
+                # faite par le proxy HLS. `strict=1` impose la sonde bloquante.
+                strict = q1("strict") in ("1", "true", "yes")
+                fast = (not strict) and q1("fast") not in ("0", "false", "no")
                 quality = self._normalize_quality(q1("quality", "auto"))
                 if not raw_url and not cid:
                     self._send_json(
@@ -6795,9 +7102,10 @@ class StreamRequestHandler(BaseHTTPRequestHandler):
                     provider=None if raw_url else provider,
                     country=country,
                     force=force,
-                    verify=True if verify else False,
+                    verify=verify and strict,
                     next_source=next_source,
                     quality=quality,
+                    fast=fast,
                 )
                 self._send_json(
                     200, stream.to_dict(proxy_base=self._base_url(), quality=quality)

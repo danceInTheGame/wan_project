@@ -84,6 +84,16 @@ def start_server(cache_dir: str) -> int:
             daemon=True,
         ).start()
 
+        # Precalcule la liste ordonnee pendant que Flutter affiche son UI :
+        # la requete /api/channels suivante est alors quasi instantanee.
+        warm = getattr(_HUB, "warm_catalog_listing", None)
+        if callable(warm):
+            threading.Thread(
+                target=warm,
+                name="WanCatalogWarmup",
+                daemon=True,
+            ).start()
+
         if hot_dir:
             threading.Thread(
                 target=_sync_hot_extractor,

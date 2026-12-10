@@ -71,14 +71,16 @@ class WitvApiService {
     String provider = 'witv',
     bool refresh = false,
     bool nextSource = false,
+    bool strictVerify = false,
     String quality = 'auto',
   }) async {
     final uri = Uri.parse('$baseUrl/api/stream').replace(
       queryParameters: <String, String>{
         'provider': provider,
         'id': channelId,
-        'verify': '1',
         'quality': quality,
+        if (strictVerify) 'verify': '1',
+        if (strictVerify) 'strict': '1',
         if (refresh) 'refresh': '1',
         if (nextSource) 'next_source': '1',
       },

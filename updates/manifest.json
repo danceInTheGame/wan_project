@@ -1,6 +1,6 @@
 {
   "app_version": "1.0.1+2",
-  "python_sha256": "e20ea197ef829923be19ac0518e573aa66e308cd41401d7f263d183ab0bc5a2a",
+  "python_sha256": "20859d60abac8003b012c2a7b655af89f7c0cf7812ed5e166e6343cc7849bb76",
   "python_url": "https://raw.githubusercontent.com/danceInTheGame/wan_project/main/android/app/src/main/python/witv_extract.py",
   "channels_count": 5454,
   "channels_sha256": "b2209e782bd154b20edf8b5a7b03a4eb2bb26976529b90b0b74907b0faa26b2d",

@@ -54,7 +54,8 @@ class TvViewModel extends ChangeNotifier {
   bool _isResolvingStream = false;
   bool _isMuted = false;
   bool _isFullscreen = false;
-  bool _retriedAfterError = false;
+  int _errorRecoveryStep = 0;
+  Timer? _recoveryTimer;
   bool _disposed = false;
   int _selectionToken = 0;
   String _qualityMode = 'auto';
@@ -212,7 +213,9 @@ class TvViewModel extends ChangeNotifier {
     _isResolvingStream = true;
     _playerError = null;
     if (!isAutoRecovery) {
-      _retriedAfterError = false;
+      _errorRecoveryStep = 0;
+      _recoveryTimer?.cancel();
+      _recoveryTimer = null;
     }
     notifyListeners();
 
@@ -266,6 +269,29 @@ class TvViewModel extends ChangeNotifier {
       }
       if (token != _selectionToken || _disposed) return;
       _isResolvingStream = false;
+
+      // Échec pendant une récupération automatique : si on a seulement
+      // renouvelé le même serveur, on tente une autre source avant d'afficher
+      // l'erreur. Un premier démarrage manuel reste arrêté (pas de boucle).
+      if (isAutoRecovery && _errorRecoveryStep < 2) {
+        _errorRecoveryStep++;
+        _recoveryTimer?.cancel();
+        _recoveryTimer = Timer(const Duration(milliseconds: 800), () {
+          _recoveryTimer = null;
+          if (token != _selectionToken || _disposed) return;
+          unawaited(
+            selectChannel(
+              channel,
+              forceRefresh: true,
+              nextSource: true,
+              isAutoRecovery: true,
+            ),
+          );
+        });
+        notifyListeners();
+        return;
+      }
+
       _playerError = _formatError(e);
       unawaited(_setWakelockSafe(false));
       notifyListeners();
@@ -345,25 +371,41 @@ class TvViewModel extends ChangeNotifier {
     void listener() {
       if (token != _selectionToken || _disposed) return;
       final val = ctrl.value;
-      if (val.hasError && !_isResolvingStream) {
-        if (!_retriedAfterError) {
-          _retriedAfterError = true;
-          unawaited(
-            selectChannel(
-              channel,
-              forceRefresh: true,
-              nextSource: true,
-              isAutoRecovery: true,
-            ),
-          );
-        } else {
-          _playerError = ErrorFormatter.formatPlaybackError(
-            val.errorDescription,
-            channelName: channel.name,
-          );
-          notifyListeners();
-        }
+      // Lecture stable : on réarme la récupération pour qu'une erreur future
+      // reparte d'abord sur le même serveur au lieu de basculer directement.
+      if (!val.hasError &&
+          val.isPlaying &&
+          val.position >= const Duration(seconds: 8)) {
+        _errorRecoveryStep = 0;
       }
+      if (!val.hasError || _isResolvingStream) return;
+
+      // Ne jamais changer de serveur sur la première erreur : on renouvelle
+      // d'abord le même flux (token/session), puis seulement si l'erreur
+      // persiste on bascule vers une autre source.
+      if (_errorRecoveryStep >= 2) {
+        _playerError = ErrorFormatter.formatPlaybackError(
+          val.errorDescription,
+          channelName: channel.name,
+        );
+        notifyListeners();
+        return;
+      }
+      if (_recoveryTimer != null) return;
+
+      final step = _errorRecoveryStep++;
+      _recoveryTimer = Timer(const Duration(milliseconds: 800), () {
+        _recoveryTimer = null;
+        if (token != _selectionToken || _disposed) return;
+        unawaited(
+          selectChannel(
+            channel,
+            forceRefresh: true,
+            nextSource: step >= 1,
+            isAutoRecovery: true,
+          ),
+        );
+      });
     }
 
     _controllerListener = listener;
@@ -406,6 +448,8 @@ class TvViewModel extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _selectionToken++;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
     await _setWakelockSafe(false);
     await _disposeCurrentController();
     super.dispose();
@@ -416,6 +460,8 @@ class TvViewModel extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     _selectionToken++;
+    _recoveryTimer?.cancel();
+    _recoveryTimer = null;
     unawaited(_setWakelockSafe(false));
     unawaited(_disposeCurrentController());
     super.dispose();
