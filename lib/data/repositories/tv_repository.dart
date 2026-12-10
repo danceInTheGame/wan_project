@@ -2,25 +2,21 @@ import '../models/stream_info.dart';
 import '../models/tv_channel.dart';
 import '../services/preferences_service.dart';
 import '../services/python_bridge_service.dart';
-import '../services/system_bridge_service.dart';
-import '../services/witv_api_service.dart';
+import '../services/tv_api_service.dart';
 
-/// Source unique de vérité pour les chaînes WiTV et le serveur Python local.
+/// Source unique de vérité pour les chaînes TVGarden et le serveur Python local.
 class TvRepository {
   TvRepository({
     required PythonBridgeService bridgeService,
-    required WitvApiService apiService,
+    required TvApiService apiService,
     required PreferencesService preferencesService,
-    SystemBridgeService? systemBridge,
   })  : _bridgeService = bridgeService,
         _apiService = apiService,
-        _preferencesService = preferencesService,
-        _systemBridge = systemBridge ?? SystemBridgeService();
+        _preferencesService = preferencesService;
 
   final PythonBridgeService _bridgeService;
-  final WitvApiService _apiService;
+  final TvApiService _apiService;
   final PreferencesService _preferencesService;
-  final SystemBridgeService _systemBridge;
 
   String? _baseUrl;
   List<TvChannel>? _cachedChannels;
@@ -36,20 +32,20 @@ class TvRepository {
       return _cachedChannels!;
     }
     final baseUrl = await ensureBaseUrl();
-    final channels = await _apiService.fetchWitvChannels(baseUrl);
+    final channels = await _apiService.fetchChannels(baseUrl);
     _cachedChannels = channels;
     return channels;
   }
 
   Future<StreamInfo> resolveStream(
     String channelId, {
-    String provider = 'witv',
+    String provider = 'tvgarden',
     bool refresh = false,
     bool nextSource = false,
     String quality = 'auto',
   }) async {
     final baseUrl = await ensureBaseUrl();
-    return _apiService.resolveWitvStream(
+    return _apiService.resolveStream(
       baseUrl,
       channelId,
       provider: provider,
@@ -74,6 +70,4 @@ class TvRepository {
 
   Future<void> saveQualityMode(String mode) =>
       _preferencesService.saveQualityMode(mode);
-
-  Future<AppSystemInfo> getAppInfo() => _systemBridge.getAppInfo();
 }

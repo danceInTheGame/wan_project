@@ -57,8 +57,8 @@ class ErrorFormatter {
       return 'Connexion trop lente ou instable. Vérifiez votre réseau ou activez le mode Éco.';
     }
     if (channelName != null && channelName.isNotEmpty) {
-      return '$channelName est momentanément indisponible. Essayez une autre source ou passez à la chaîne suivante.';
+      return '$channelName est momentanément indisponible. Réessayez ou passez à la chaîne suivante.';
     }
-    return 'Cette chaîne est momentanément indisponible. Essayez une autre source ou passez à la chaîne suivante.';
+    return 'Cette chaîne est momentanément indisponible. Réessayez ou passez à la chaîne suivante.';
   }
 }

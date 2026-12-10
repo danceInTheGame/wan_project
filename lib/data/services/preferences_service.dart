@@ -2,9 +2,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Persistance locale des favoris et de la dernière chaîne regardée.
 class PreferencesService {
-  static const String _favoritesKey = 'witv_favorites';
-  static const String _lastChannelKey = 'witv_last_channel';
-  static const String _qualityModeKey = 'witv_quality_mode';
+  static const String _favoritesKey = 'wan_favorites';
+  static const String _lastChannelKey = 'wan_last_channel';
+  static const String _qualityModeKey = 'wan_quality_mode';
 
   Future<Set<String>> loadFavorites() async {
     final prefs = await SharedPreferences.getInstance();

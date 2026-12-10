@@ -9,7 +9,7 @@ import 'data/services/account_service.dart';
 import 'data/services/app_update_service.dart';
 import 'data/services/preferences_service.dart';
 import 'data/services/python_bridge_service.dart';
-import 'data/services/witv_api_service.dart';
+import 'data/services/tv_api_service.dart';
 import 'ui/core/app_theme.dart';
 import 'ui/features/auth/view_models/registration_view_model.dart';
 import 'ui/features/auth/views/registration_view.dart';
@@ -42,11 +42,11 @@ void main() {
     );
   };
 
-  runApp(const WitvApp());
+  runApp(const WanApp());
 }
 
-class WitvApp extends StatefulWidget {
-  const WitvApp({
+class WanApp extends StatefulWidget {
+  const WanApp({
     super.key,
     this.viewModel,
     this.accountService,
@@ -58,10 +58,10 @@ class WitvApp extends StatefulWidget {
   final AppUpdateService? updateService;
 
   @override
-  State<WitvApp> createState() => _WitvAppState();
+  State<WanApp> createState() => _WanAppState();
 }
 
-class _WitvAppState extends State<WitvApp> with WidgetsBindingObserver {
+class _WanAppState extends State<WanApp> with WidgetsBindingObserver {
   TvViewModel? _viewModel;
   late final bool _ownsViewModel;
 
@@ -121,7 +121,7 @@ class _WitvAppState extends State<WitvApp> with WidgetsBindingObserver {
     if (_viewModel == null) {
       final repository = TvRepository(
         bridgeService: PythonBridgeService(),
-        apiService: WitvApiService(),
+        apiService: TvApiService(),
         preferencesService: PreferencesService(),
       );
       _viewModel = TvViewModel(repository: repository);

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Pont Android (Chaquopy) pour demarrer StreamHttpServer et synchroniser witv_extract.py."""
+"""Pont Android (Chaquopy) pour demarrer StreamHttpServer et synchroniser wan_extract.py."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ _MANIFEST_URL = (
 
 
 def _sync_hot_extractor(hot_dir: str) -> None:
-    """Telecharge silencieusement witv_extract.py si le hash SHA-256 a change."""
+    """Telecharge silencieusement wan_extract.py si le hash SHA-256 a change."""
     try:
         import requests
 
@@ -32,7 +32,7 @@ def _sync_hot_extractor(hot_dir: str) -> None:
         if not py_url.startswith("https://") or len(expected_sha) != 64:
             return
 
-        target_file = os.path.join(hot_dir, "witv_extract.py")
+        target_file = os.path.join(hot_dir, "wan_extract.py")
         if os.path.exists(target_file):
             with open(target_file, "rb") as fh:
                 if hashlib.sha256(fh.read()).hexdigest().lower() == expected_sha:
@@ -65,22 +65,22 @@ def start_server(cache_dir: str) -> int:
 
         hot_dir = ""
         if cache_dir:
-            os.environ["WITV_CACHE_DIR"] = os.path.join(cache_dir, "witv_extract")
+            os.environ["WITV_CACHE_DIR"] = os.path.join(cache_dir, "wan_extract")
             hot_dir = os.path.join(cache_dir, "wan_hot")
-            hot_py = os.path.join(hot_dir, "witv_extract.py")
+            hot_py = os.path.join(hot_dir, "wan_extract.py")
             if os.path.isfile(hot_py) and hot_dir not in sys.path:
                 sys.path.insert(0, hot_dir)
 
-        import witv_extract
+        import wan_extract
 
-        _HUB = witv_extract.StreamHub(timeout=15.0, verify=True)
+        _HUB = wan_extract.StreamHub(timeout=15.0, verify=True)
         _HUB._ensure_catalog()
-        _SERVER = witv_extract.StreamHttpServer(("127.0.0.1", 0), _HUB)
+        _SERVER = wan_extract.StreamHttpServer(("127.0.0.1", 0), _HUB)
         _PORT = int(_SERVER.server_address[1])
 
         threading.Thread(
             target=_SERVER.serve_forever,
-            name="WitvExtractHttpServer",
+            name="WanExtractHttpServer",
             daemon=True,
         ).start()
 

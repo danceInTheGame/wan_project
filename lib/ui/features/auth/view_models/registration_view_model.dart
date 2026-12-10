@@ -1,8 +1,8 @@
 import 'package:flutter/foundation.dart';
 
-import 'package:witv_tv/data/models/wan_account.dart';
-import 'package:witv_tv/data/services/account_service.dart';
-import 'package:witv_tv/ui/core/error_formatter.dart';
+import 'package:wan_tv/data/models/wan_account.dart';
+import 'package:wan_tv/data/services/account_service.dart';
+import 'package:wan_tv/ui/core/error_formatter.dart';
 
 /// État de l'écran de connexion initiale (numéro de téléphone).
 class RegistrationViewModel extends ChangeNotifier {

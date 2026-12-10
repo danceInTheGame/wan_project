@@ -22,7 +22,9 @@ class StreamInfo {
 
   factory StreamInfo.fromJson(Map<String, dynamic> json, String baseUrl) {
     final id = (json['channel_id'] ?? '').toString();
-    final proxy = (json['proxy_url'] ?? '$baseUrl/hls/witv/$id.m3u8').toString();
+    final prov = (json['provider'] ?? 'tvgarden').toString();
+    final proxy =
+        (json['proxy_url'] ?? '$baseUrl/hls/$prov/$id.m3u8').toString();
     final exp = json['expires_in'];
     final label = json['source_label']?.toString();
     final qual = (json['quality'] ?? 'auto').toString();

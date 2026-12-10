@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 
-import 'package:witv_tv/data/models/wan_account.dart';
-import 'package:witv_tv/ui/core/app_theme.dart';
-import 'package:witv_tv/ui/features/auth/view_models/registration_view_model.dart';
+import 'package:wan_tv/data/models/wan_account.dart';
+import 'package:wan_tv/ui/core/app_theme.dart';
+import 'package:wan_tv/ui/features/auth/view_models/registration_view_model.dart';
 
 /// Écran minimal affiché uniquement à la première ouverture pour enregistrer le numéro.
 class RegistrationView extends StatefulWidget {

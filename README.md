@@ -1,16 +1,57 @@
-# witv_tv
+# Wan TV — application Android
 
-A new Flutter project.
+Application Flutter Android pour regarder les chaînes du catalogue Wan.
+Le moteur d'extraction est embarqué (Chaquopy) et peut aussi utiliser un
+serveur Wan distant si `WAN_SERVER` est défini à la compilation.
 
-## Getting Started
+## Compiler l'APK
 
-This project is a starting point for a Flutter application.
+```bash
+cd /home/sah/witv_tv
+/home/sah/flutter/bin/flutter pub get
+/home/sah/flutter/bin/flutter build apk --release \
+  --target-platform android-arm64 \
+  --dart-define=WAN_SERVER=http://10.36.215.253:8766
+```
 
-A few resources to get you started if this is your first Flutter project:
+L'APK est généré dans `build/app/outputs/flutter-apk/app-release.apk`.
 
-- [Lab: Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Cookbook: Useful Flutter samples](https://docs.flutter.dev/cookbook)
+## Mises à jour automatiques via GitHub
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+L'application vérifie `danceInTheGame/wan_project` sur GitHub :
+
+1. elle interroge la dernière release GitHub ;
+2. si aucune release n'est disponible, elle lit
+   `updates/manifest.json` sur la branche `main` ;
+3. elle télécharge l'APK, vérifie sa taille, son SHA-256, son nom de package
+   et sa signature, puis lance l'installateur Android.
+
+Pour publier une nouvelle version :
+
+```bash
+cd /home/sah/witv_tv
+# 1. Mettre à jour la version dans pubspec.yaml (ex: 1.0.4+5)
+# 2. Mettre à jour updates/manifest.json (app_version)
+# 3. Committer et pousser sur main
+git add .
+git commit -m "Wan 1.0.4"
+git push origin main
+
+# 4. Créer et pousser le tag : GitHub Actions construit l'APK et publie
+#    la release avec l'asset stable wan-release-latest-arm64.apk
+git tag "v1.0.4+5"
+git push origin "v1.0.4+5"
+```
+
+Le workflow `.github/workflows/release.yml` ne construit que l'APK Android
+arm64 et publie :
+
+- `wan-release-latest-arm64.apk` (URL stable utilisée par le manifeste) ;
+- `wan-v1.0.4+5-arm64.apk` (archive versionnée) ;
+- `wan-release-latest-arm64.apk.sha256`.
+
+L'APK de release est signé avec `android/app/wan-debug.keystore`, la même clé
+que les versions précédentes, afin que les mises à jour s'installent par-dessus
+l'application existante. Cette clé est adaptée à un déploiement de test, pas au
+Play Store : pour une distribution publique, générez une vraie clé de release
+et conservez-la hors du dépôt.

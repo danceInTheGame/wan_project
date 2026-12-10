@@ -76,9 +76,9 @@ class AppUpdateService extends ChangeNotifier {
         _systemBridge = systemBridge ?? SystemBridgeService();
 
   static const String defaultRepoSlug = 'danceInTheGame/wan_project';
-  static const String defaultPublicReleasesSlug = 'danceInTheGame/wan-releases';
+  static const String defaultPublicReleasesSlug = '';
   static const String defaultManifestUrl =
-      'https://wanproject-3bfa9.web.app/wan-update.json';
+      'https://raw.githubusercontent.com/danceInTheGame/wan_project/main/updates/manifest.json';
   static const String _etagKey = 'wan_update_release_etag';
   static const String _lastCheckKey = 'wan_update_last_check_ms';
   static const Duration _resumeCooldown = Duration(minutes: 15);
@@ -260,20 +260,27 @@ class AppUpdateService extends ChangeNotifier {
       if (response.statusCode != 200) return null;
       final decoded = jsonDecode(response.body);
       if (decoded is! Map<String, dynamic>) return null;
-      final verRaw = (decoded['version'] ?? decoded['tag_name'] ?? '').toString().trim();
+      final verRaw =
+          (decoded['app_version'] ?? decoded['version'] ?? decoded['tag_name'] ?? '')
+              .toString()
+              .trim();
       final apkUrl = (decoded['apk_url'] ?? decoded['url'] ?? '').toString().trim();
       if (verRaw.isEmpty || !apkUrl.startsWith('https://')) return null;
       final remoteVersion = SemanticAppVersion.tryParse(verRaw);
       if (remoteVersion == null || !remoteVersion.isNewerThan(localVersion)) {
         return null;
       }
+      final rawSize = decoded['apk_size'] ?? decoded['size'];
+      final apkSize = rawSize is num
+          ? rawSize.toInt()
+          : int.tryParse(rawSize?.toString() ?? '') ?? 0;
       return GitHubReleaseInfo(
         tagName: verRaw,
         version: remoteVersion,
         apkUrl: apkUrl,
-        apkName: (decoded['apk_name'] ?? 'wan.apk').toString(),
-        apkSize: (decoded['size'] as num?)?.toInt() ?? 0,
-        sha256Hex: parseSha256Digest(decoded['sha256']),
+        apkName: (decoded['apk_name'] ?? 'wan-release-latest-arm64.apk').toString(),
+        apkSize: apkSize,
+        sha256Hex: parseSha256Digest(decoded['apk_sha256'] ?? decoded['sha256']),
       );
     } catch (_) {
       return null;

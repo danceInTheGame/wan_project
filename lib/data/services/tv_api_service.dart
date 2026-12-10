@@ -36,14 +36,14 @@ List<TvChannel> _parseChannels(Map<String, Object?> payload) {
   return result;
 }
 
-/// Client HTTP vers l'API locale exposée par witv_extract.py.
-class WitvApiService {
-  WitvApiService({http.Client? httpClient})
+/// Client HTTP vers l'API locale exposée par wan_extract.py.
+class TvApiService {
+  TvApiService({http.Client? httpClient})
       : _client = httpClient ?? http.Client();
 
   final http.Client _client;
 
-  Future<List<TvChannel>> fetchWitvChannels(String baseUrl) async {
+  Future<List<TvChannel>> fetchChannels(String baseUrl) async {
     final uri = Uri.parse('$baseUrl/api/channels').replace(
       queryParameters: const <String, String>{
         'provider': 'wan',
@@ -65,10 +65,10 @@ class WitvApiService {
     });
   }
 
-  Future<StreamInfo> resolveWitvStream(
+  Future<StreamInfo> resolveStream(
     String baseUrl,
     String channelId, {
-    String provider = 'witv',
+    String provider = 'tvgarden',
     bool refresh = false,
     bool nextSource = false,
     bool strictVerify = false,
@@ -91,7 +91,7 @@ class WitvApiService {
 
     if (response.statusCode != 200) {
       throw const WanUserException(
-        'Cette chaîne est momentanément indisponible. Essayez une autre source ou passez à la suivante.',
+        'Cette chaîne est momentanément indisponible. Réessayez ou passez à la chaîne suivante.',
       );
     }
     final decoded = jsonDecode(response.body) as Map<String, dynamic>;

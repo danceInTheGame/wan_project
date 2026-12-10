@@ -1,4 +1,4 @@
-name: Build & Release Wan (Android + Smart TVs)
+name: Build & Release Wan Android
 
 on:
   push:
@@ -19,16 +19,6 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.12'
-
-      - name: Install Python requests for Smart TV catalog generation
-        run: pip install requests
-
-      - name: Build Smart TV packages (LG webOS .ipk, Samsung Tizen .wgt, Web TV .zip)
-        run: python3 scripts/build_smarttv_packages.py
-
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: '3.38.7'
@@ -39,21 +29,13 @@ jobs:
         with:
           gradle-version: '8.14'
 
-      - name: Restore Android signing keystore if configured
-        if: ${{ secrets.WAN_KEYSTORE_BASE64 != '' }}
-        env:
-          KEYSTORE_B64: ${{ secrets.WAN_KEYSTORE_BASE64 }}
-        run: |
-          mkdir -p "$HOME/.android"
-          echo "$KEYSTORE_B64" | base64 --decode > "$HOME/.android/debug.keystore"
-
-      - name: Generate Gradle wrapper and configure Chaquopy Python
+      - name: Configure Gradle and Python
         run: |
           (cd android && gradle wrapper --gradle-version 8.14)
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
           flutter pub get
 
-      - name: Build Android / Android TV / Fire TV release APK
+      - name: Build Android release APK
         run: |
           TAG="${GITHUB_REF_NAME#v}"
           VERSION_NAME="${TAG%%+*}"
@@ -61,15 +43,22 @@ jobs:
           if [[ "$TAG" == *"+"* ]]; then
             BUILD_NUM="${TAG##*+}"
           fi
-          flutter build apk --release --target-platform android-arm64 --build-name="$VERSION_NAME" --build-number="$BUILD_NUM"
-          mv build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name="$VERSION_NAME" \
+            --build-number="$BUILD_NUM" \
+            --dart-define=WAN_SERVER=http://10.36.215.253:8766
+          cp build/app/outputs/flutter-apk/app-release.apk wan-release-latest-arm64.apk
+          cp build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
+          sha256sum wan-release-latest-arm64.apk > wan-release-latest-arm64.apk.sha256
+          cat wan-release-latest-arm64.apk.sha256
 
-      - name: Publish Multi-OS GitHub Release
+      - name: Publish GitHub release
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            wan-release-latest-arm64.apk
             wan-${{ github.ref_name }}-arm64.apk
-            build/smart_tv/wan-webos-tv.ipk
-            build/smart_tv/wan-tizen-tv.wgt
-            build/smart_tv/wan-smarttv-web.zip
+            wan-release-latest-arm64.apk.sha256
           generate_release_notes: true
+          make_latest: true

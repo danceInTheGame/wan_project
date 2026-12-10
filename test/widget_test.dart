@@ -1,22 +1,20 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 // ignore: depend_on_referenced_packages
 import 'package:video_player_platform_interface/video_player_platform_interface.dart';
 
-import 'package:witv_tv/data/models/stream_info.dart';
-import 'package:witv_tv/data/models/tv_channel.dart';
-import 'package:witv_tv/data/repositories/tv_repository.dart';
-import 'package:witv_tv/data/services/preferences_service.dart';
-import 'package:witv_tv/data/services/python_bridge_service.dart';
-import 'package:witv_tv/data/services/system_bridge_service.dart';
-import 'package:witv_tv/data/services/witv_api_service.dart';
-import 'package:witv_tv/main.dart';
-import 'package:witv_tv/ui/features/tv/view_models/tv_view_model.dart';
-import 'package:witv_tv/ui/features/tv/views/widgets/channel_tile.dart';
+import 'package:wan_tv/data/models/stream_info.dart';
+import 'package:wan_tv/data/models/tv_channel.dart';
+import 'package:wan_tv/data/repositories/tv_repository.dart';
+import 'package:wan_tv/data/services/preferences_service.dart';
+import 'package:wan_tv/data/services/python_bridge_service.dart';
+import 'package:wan_tv/data/services/tv_api_service.dart';
+import 'package:wan_tv/main.dart';
+import 'package:wan_tv/ui/features/tv/view_models/tv_view_model.dart';
+import 'package:wan_tv/ui/features/tv/views/widgets/channel_tile.dart';
 
 class _FakeVideoPlayerPlatform extends VideoPlayerPlatform {
   int _nextId = 1;
@@ -93,44 +91,44 @@ class _FakeTvRepository extends TvRepository {
   _FakeTvRepository()
       : super(
           bridgeService: PythonBridgeService(),
-          apiService: WitvApiService(httpClient: http.Client()),
+          apiService: TvApiService(httpClient: http.Client()),
           preferencesService: PreferencesService(),
         );
 
   final List<TvChannel> _channels = const [
     TvChannel(
-      id: '8',
-      provider: 'witv',
-      name: 'France 2',
-      pageUrl: 'https://witv.channel/chaines-live/8-france-2.html',
-      hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/8.m3u8',
+      id: 'BHz2nmyP4OPXlU',
+      provider: 'tvgarden',
+      name: 'France 5',
+      pageUrl: 'https://tvgarden.world/tv/fr/BHz2nmyP4OPXlU',
+      hlsProxyUrl: 'http://127.0.0.1:8080/hls/tvgarden/BHz2nmyP4OPXlU.m3u8',
       category: 'Général',
       country: 'fr',
       channelNumber: 1,
     ),
     TvChannel(
-      id: '4',
-      provider: 'witv',
+      id: 'SPORTP4OPXlU',
+      provider: 'tvgarden',
       name: 'Bein Sport 1',
-      pageUrl: 'https://witv.channel/chaines-live/4-bein-sport-1-fr.html',
-      hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/4.m3u8',
+      pageUrl: 'https://tvgarden.world/tv/fr/SPORTP4OPXlU',
+      hlsProxyUrl: 'http://127.0.0.1:8080/hls/tvgarden/SPORTP4OPXlU.m3u8',
       category: 'Sport',
       country: 'fr',
       channelNumber: 2,
     ),
     TvChannel(
-      id: '79',
-      provider: 'witv',
+      id: 'NICKP4OPXlU',
+      provider: 'tvgarden',
       name: 'Nickelodeon',
-      pageUrl: 'https://witv.channel/chaines-live/79-nickelodeon.html',
-      hlsProxyUrl: 'http://127.0.0.1:8080/hls/witv/79.m3u8',
+      pageUrl: 'https://tvgarden.world/tv/fr/NICKP4OPXlU',
+      hlsProxyUrl: 'http://127.0.0.1:8080/hls/tvgarden/NICKP4OPXlU.m3u8',
       category: 'Jeunesse',
       country: 'fr',
       channelNumber: 3,
     ),
   ];
 
-  Set<String> _favs = <String>{'witv:4'};
+  Set<String> _favs = <String>{'tvgarden:SPORTP4OPXlU'};
   String? _lastId;
   String _savedQuality = 'auto';
   String? lastResolvedProvider;
@@ -145,7 +143,7 @@ class _FakeTvRepository extends TvRepository {
   @override
   Future<StreamInfo> resolveStream(
     String channelId, {
-    String provider = 'witv',
+    String provider = 'tvgarden',
     bool refresh = false,
     bool nextSource = false,
     String quality = 'auto',
@@ -162,7 +160,7 @@ class _FakeTvRepository extends TvRepository {
     return StreamInfo(
       channelId: ch.id,
       name: ch.name,
-      directUrl: 'https://witv.channel/player/source2/?vp=test',
+      directUrl: 'https://cdn.example.com/live/france5/index.m3u8',
       proxyUrl: ch.hlsProxyUrl,
       verified: true,
       expiresInSeconds: 180,
@@ -195,16 +193,6 @@ class _FakeTvRepository extends TvRepository {
     _savedQuality = mode;
   }
 
-  @override
-  Future<AppSystemInfo> getAppInfo() async => const AppSystemInfo(
-        packageName: 'com.witv.witv_tv',
-        versionName: '1.0.0',
-        versionCode: 1,
-        updatesDir: '',
-        canRequestPackageInstalls: true,
-        isTv: false,
-        tvOs: 'android_mobile',
-      );
 }
 
 void main() {
@@ -217,19 +205,19 @@ void main() {
   test('TvChannel infers categories and cleans trailing Fr', () {
     final ch = TvChannel.fromJson(
       <String, dynamic>{
-        'id': '4',
+        'id': 'SPORTP4OPXlU',
         'name': 'Bein Sport 1 Fr',
-        'page_url': 'https://witv.channel/chaines-live/4-bein-sport-1-fr.html',
+        'page_url': 'https://tvgarden.world/tv/fr/SPORTP4OPXlU',
       },
       'http://127.0.0.1:8080',
     );
     expect(ch.name, 'Bein Sport 1');
     expect(ch.category, 'Sport');
-    expect(ch.hlsProxyUrl, 'http://127.0.0.1:8080/hls/witv/4.m3u8');
+    expect(ch.hlsProxyUrl, 'http://127.0.0.1:8080/hls/tvgarden/SPORTP4OPXlU.m3u8');
   });
 
   testWidgets(
-    'WiTV TV UI filters, zaps, and switches channels',
+    'Wan TV UI filters, zaps, and switches channels',
     timeout: const Timeout(Duration(seconds: 30)),
     (WidgetTester tester) async {
     final repo = _FakeTvRepository();
@@ -239,7 +227,7 @@ void main() {
     );
     await vm.initialize();
 
-    await tester.pumpWidget(WitvApp(viewModel: vm));
+    await tester.pumpWidget(WanApp(viewModel: vm));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
@@ -285,10 +273,10 @@ void main() {
     await tester.tap(nickTile);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
-    expect(vm.currentChannel?.id, '79');
-    expect(repo.lastResolvedProvider, 'witv');
+    expect(vm.currentChannel?.id, 'NICKP4OPXlU');
+    expect(repo.lastResolvedProvider, 'tvgarden');
 
-    // Refresh switches to next WiTV server/source
+    // Refresh switches to next TVGarden source
     unawaited(vm.refreshCurrentChannel());
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
@@ -308,23 +296,6 @@ void main() {
 
     await vm.toggleFavorite(vm.currentChannel!);
     expect(vm.isFavorite(vm.currentChannel!), isTrue);
-
-    // Bascule en mode Smart TV : liste numérotée sans catégories + télécommande
-    await tester.tap(find.byKey(const Key('tv_mode_btn')));
-    await tester.pump();
-    expect(vm.isTvMode, isTrue);
-    expect(find.byKey(const Key('category_list')), findsNothing);
-
-    // Ouvre la liste numérotée des chaînes avec Flèche Gauche
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-    await tester.pump();
-    expect(find.byKey(const Key('smart_tv_channel_list')), findsOneWidget);
-
-    // Zapping direct par numéro de chaîne
-    unawaited(vm.zapToChannelNumber(2));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 50));
-    expect(vm.currentChannel?.id, '4');
 
     await tester.pumpWidget(const SizedBox.shrink());
     await vm.disposeAsync();

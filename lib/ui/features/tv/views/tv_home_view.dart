@@ -2,15 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:witv_tv/data/services/app_update_service.dart';
+import 'package:wan_tv/data/services/app_update_service.dart';
 
 import '../../../core/app_theme.dart';
 import '../view_models/tv_view_model.dart';
-import 'smart_tv_view.dart';
 import 'widgets/channel_tile.dart';
 import 'widgets/tv_player_panel.dart';
 
-/// Écran principal de la télévision WiTV sur téléphone (adaptatif portrait/paysage).
+/// Écran principal de Wan sur téléphone (adaptatif portrait/paysage).
 class TvHomeView extends StatefulWidget {
   const TvHomeView({
     super.key,
@@ -92,10 +91,10 @@ class _TvHomeViewState extends State<TvHomeView> {
                   )
                 : null,
             body: SafeArea(
-              top: !vm.isFullscreen && !vm.isTvMode,
-              bottom: !vm.isFullscreen && !vm.isTvMode,
-              left: !vm.isFullscreen && !vm.isTvMode,
-              right: !vm.isFullscreen && !vm.isTvMode,
+              top: !vm.isFullscreen,
+              bottom: !vm.isFullscreen,
+              left: !vm.isFullscreen,
+              right: !vm.isFullscreen,
               child: _buildBody(vm),
             ),
           ),
@@ -166,13 +165,6 @@ class _TvHomeViewState extends State<TvHomeView> {
             ),
           ),
         ),
-      );
-    }
-
-    if (vm.isTvMode) {
-      return SmartTvView(
-        viewModel: vm,
-        updateService: widget.updateService,
       );
     }
 
@@ -264,18 +256,6 @@ class _TopHeader extends StatelessWidget {
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
           ),
           const Spacer(),
-          IconButton(
-            key: const Key('tv_mode_btn'),
-            tooltip: 'Mode Smart TV (télécommande)',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(
-              Icons.tv_rounded,
-              size: 19,
-              color: AppTheme.textSecondary,
-            ),
-            onPressed: () => viewModel.setTvMode(true),
-          ),
-          const SizedBox(width: 4),
           _QualitySelectorButton(viewModel: viewModel),
           const SizedBox(width: 10),
           Text(
@@ -454,9 +434,7 @@ class _NowPlayingBar extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  viewModel.currentStream?.sourceLabel != null
-                      ? '${ch.category} · ${viewModel.currentStream!.sourceLabel}'
-                      : '${ch.category} · Proxy auto-renouvelé',
+                  ch.category,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(

@@ -32,9 +32,20 @@ android {
         }
     }
 
+    signingConfigs {
+        create("wanRelease") {
+            // Cle de signature stable pour que les mises a jour GitHub puissent
+            // s'installer par-dessus l'application existante.
+            storeFile = file("wan-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("wanRelease")
         }
     }
 }

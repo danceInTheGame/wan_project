@@ -1,4 +1,4 @@
-/// Modèle représentant une chaîne WiTV ou Garden TV unifiée dans Wan.
+/// Modèle représentant une chaîne TVGarden dans Wan.
 class TvChannel {
   const TvChannel({
     required this.id,
@@ -6,7 +6,7 @@ class TvChannel {
     required this.pageUrl,
     required this.hlsProxyUrl,
     required this.category,
-    this.provider = 'witv',
+    this.provider = 'tvgarden',
     this.country,
     this.channelNumber,
   });
@@ -30,7 +30,7 @@ class TvChannel {
 
   factory TvChannel.fromJson(Map<String, dynamic> json, String baseUrl) {
     final id = (json['id'] ?? '').toString();
-    final provider = (json['provider'] ?? 'witv').toString();
+    final provider = (json['provider'] ?? 'tvgarden').toString();
     final rawName = (json['name'] ?? 'Chaîne $id').toString();
     final pageUrl = (json['page_url'] ?? '').toString();
     final rawCountry = json['country']?.toString();

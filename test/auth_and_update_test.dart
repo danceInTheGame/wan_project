@@ -8,14 +8,14 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:witv_tv/data/models/wan_account.dart';
-import 'package:witv_tv/data/services/account_service.dart';
-import 'package:witv_tv/data/services/app_update_service.dart';
-import 'package:witv_tv/data/services/system_bridge_service.dart';
-import 'package:witv_tv/ui/core/app_theme.dart';
-import 'package:witv_tv/ui/core/error_formatter.dart';
-import 'package:witv_tv/ui/features/auth/view_models/registration_view_model.dart';
-import 'package:witv_tv/ui/features/auth/views/registration_view.dart';
+import 'package:wan_tv/data/models/wan_account.dart';
+import 'package:wan_tv/data/services/account_service.dart';
+import 'package:wan_tv/data/services/app_update_service.dart';
+import 'package:wan_tv/data/services/system_bridge_service.dart';
+import 'package:wan_tv/ui/core/app_theme.dart';
+import 'package:wan_tv/ui/core/error_formatter.dart';
+import 'package:wan_tv/ui/features/auth/view_models/registration_view_model.dart';
+import 'package:wan_tv/ui/features/auth/views/registration_view.dart';
 
 class _FakeSystemBridge extends SystemBridgeService {
   _FakeSystemBridge({required this.updatesDir});

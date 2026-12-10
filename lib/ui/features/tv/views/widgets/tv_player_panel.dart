@@ -3,8 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:video_player/video_player.dart';
 
-import 'package:witv_tv/ui/core/app_theme.dart';
-import 'package:witv_tv/ui/features/tv/view_models/tv_view_model.dart';
+import 'package:wan_tv/ui/core/app_theme.dart';
+import 'package:wan_tv/ui/features/tv/view_models/tv_view_model.dart';
 
 /// Lecteur TV avec incrustation OSD (zapping, plein écran, rafraîchissement token).
 class TvPlayerPanel extends StatefulWidget {
@@ -365,7 +365,7 @@ class _OsdControls extends StatelessWidget {
                   ),
                 ),
                 IconButton(
-                  tooltip: 'Changer de serveur / source',
+                  tooltip: 'Relancer la lecture',
                   icon: const Icon(Icons.refresh_rounded, color: Colors.white),
                   onPressed: () {
                     onInteraction();

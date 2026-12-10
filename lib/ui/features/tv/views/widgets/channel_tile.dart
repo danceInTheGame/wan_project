@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 
-import 'package:witv_tv/data/models/tv_channel.dart';
-import 'package:witv_tv/ui/core/app_theme.dart';
+import 'package:wan_tv/data/models/tv_channel.dart';
+import 'package:wan_tv/ui/core/app_theme.dart';
 
-/// Élément de liste représentant une chaîne WiTV.
+/// Élément de liste représentant une chaîne.
 class ChannelTile extends StatelessWidget {
   const ChannelTile({
     super.key,
@@ -80,8 +80,7 @@ class ChannelTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      channel.provider == 'tvgarden' &&
-                              channel.country != null &&
+                      channel.country != null &&
                               channel.country!.isNotEmpty
                           ? '${channel.category} · ${channel.country!.toUpperCase()}'
                           : channel.category,

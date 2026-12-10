@@ -1,11 +1,9 @@
 package com.witv.witv_tv
 
-import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
-import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -31,8 +29,8 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
 class MainActivity : FlutterActivity() {
-    private val pythonChannelName = "com.witv.tv/python"
-    private val systemChannelName = "com.witv.tv/system"
+    private val pythonChannelName = "com.wan.tv/python"
+    private val systemChannelName = "com.wan.tv/system"
     private val executor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -49,7 +47,7 @@ class MainActivity : FlutterActivity() {
                                     Python.start(AndroidPlatform(applicationContext))
                                 }
                                 val py = Python.getInstance()
-                                val bridge = py.getModule("witv_bridge")
+                                val bridge = py.getModule("wan_bridge")
                                 val cachePath = applicationContext.cacheDir.absolutePath
                                 val port = bridge.callAttr("start_server", cachePath).toInt()
                                 mainHandler.post { result.success(port) }
@@ -80,16 +78,13 @@ class MainActivity : FlutterActivity() {
                                 @Suppress("DEPRECATION")
                                 pkgInfo.versionCode.toLong()
                             }
-                            val tvProfile = detectTvPlatform()
                             result.success(
                                 mapOf(
                                     "packageName" to packageName,
                                     "versionName" to (pkgInfo.versionName ?: "1.0.0"),
                                     "versionCode" to vCode,
                                     "updatesDir" to File(filesDir, "updates").apply { mkdirs() }.absolutePath,
-                                    "canRequestPackageInstalls" to canInstallPackages(),
-                                    "isTv" to tvProfile.first,
-                                    "tvOs" to tvProfile.second
+                                    "canRequestPackageInstalls" to canInstallPackages()
                                 )
                             )
                         } catch (e: Throwable) {
@@ -274,38 +269,6 @@ class MainActivity : FlutterActivity() {
     private fun canInstallPackages(): Boolean {
         return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ||
             packageManager.canRequestPackageInstalls()
-    }
-
-    private fun detectTvPlatform(): Pair<Boolean, String> {
-        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-        val isUiTv = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-        val hasFireTv = packageManager.hasSystemFeature("amazon.hardware.fire_tv")
-        val noTouch = !packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-        val isAmazon = Build.MANUFACTURER.equals("Amazon", ignoreCase = true)
-        val isTv = isUiTv || hasLeanback || hasFireTv || (isAmazon && noTouch)
-
-        val tvOs = when {
-            hasFireTv || (isAmazon && isTv) -> "fire_tv"
-            isTv && isPackageInstalled("com.google.android.apps.tv.launcherx") -> "google_tv"
-            isTv -> "android_tv"
-            else -> "android_mobile"
-        }
-        return Pair(isTv, tvOs)
-    }
-
-    private fun isPackageInstalled(pkg: String): Boolean {
-        return try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
-            } else {
-                @Suppress("DEPRECATION")
-                packageManager.getPackageInfo(pkg, 0)
-            }
-            true
-        } catch (_: Throwable) {
-            false
-        }
     }
 
     private fun getCurrentPackageInfo(withSignatures: Boolean = false): PackageInfo {
