@@ -29,10 +29,14 @@ jobs:
           channel: stable
           cache: true
 
+      # Chaquopy 17.2 ships wheels for Python 3.12; the runner's default
+      # python3 (3.14) is rejected, so pin 3.12 explicitly.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Configure Python
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq python3-venv
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
           flutter pub get
           python3 --version
