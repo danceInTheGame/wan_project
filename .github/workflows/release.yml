@@ -25,13 +25,8 @@ jobs:
           channel: stable
           cache: true
 
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.14'
-
-      - name: Configure Gradle and Python
+      - name: Configure Python
         run: |
-          (cd android && gradle wrapper --gradle-version 8.14)
           sed -i 's|buildPython("/usr/bin/python3")|buildPython("python3")|' android/app/build.gradle.kts
           flutter pub get
 
@@ -46,8 +41,7 @@ jobs:
           flutter build apk --release \
             --target-platform android-arm64 \
             --build-name="$VERSION_NAME" \
-            --build-number="$BUILD_NUM" \
-            --dart-define=WAN_SERVER=http://10.36.215.253:8766
+            --build-number="$BUILD_NUM"
           cp build/app/outputs/flutter-apk/app-release.apk wan-release-latest-arm64.apk
           cp build/app/outputs/flutter-apk/app-release.apk "wan-${GITHUB_REF_NAME}-arm64.apk"
           sha256sum wan-release-latest-arm64.apk > wan-release-latest-arm64.apk.sha256
